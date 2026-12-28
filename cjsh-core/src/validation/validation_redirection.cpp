@@ -40,8 +40,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
-#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace shell_validation::internal;
@@ -69,7 +69,6 @@ std::vector<ShellScriptInterpreter::SyntaxError>
 ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::string>& lines) {
     // One scan for each line. The callback sees the bytes of one line in order.
     const std::string* scanned_line = nullptr;
-    std::optional<syntax::QuoteMap> quotes;
     std::vector<size_t> ends;
     return validate_default_char_iteration_with_context(lines, [&](CharIterationContext& ctx) {
         const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
@@ -132,12 +131,7 @@ ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::strin
                 }
 
                 if (redirection_utils::requires_operand(redir_op_kind)) {
-                    size_t target_start = next_index + 1;
-                    while (target_start < line.length() &&
-                           (std::isspace(static_cast<unsigned char>(line[target_start])) != 0)) {
-                        target_start++;
-                    }
-
+                    const size_t target_start = check_pos;
                     if (target_start >= line.length()) {
                         line_errors.push_back(SyntaxError(
                             {display_line, redir_start, next_index + 1}, ErrorSeverity::ERROR,
@@ -148,16 +142,16 @@ ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::strin
 
                     // The target ends at a blank that the lexer reads as unquoted, and
                     // not inside a substitution.
-                    if (scanned_line != &line) {
-                        quotes.emplace(line);
-                        ends = substitution_ends(*quotes);
+                    const bool has_regions = !state.quotes.scan().regions.empty();
+                    if (has_regions && scanned_line != &line) {
+                        ends = substitution_ends(state.quotes);
                         scanned_line = &line;
                     }
                     size_t target_end = target_start;
                     while (target_end < line.length()) {
-                        if (ends[target_end] > target_end) {
+                        if (has_regions && ends[target_end] > target_end) {
                             target_end = ends[target_end];
-                        } else if (!quotes->quoted(target_end) &&
+                        } else if (!state.quotes.quoted(target_end) &&
                                    std::isspace(static_cast<unsigned char>(line[target_end])) !=
                                        0) {
                             break;
@@ -167,7 +161,8 @@ ShellScriptInterpreter::validate_redirection_syntax(const std::vector<std::strin
                     }
                     target_end = std::min(target_end, line.length());
 
-                    const std::string target = line.substr(target_start, target_end - target_start);
+                    const auto target =
+                        std::string_view(line).substr(target_start, target_end - target_start);
 
                     if (redir_op_kind == redirection_utils::RedirectionOperator::DupInput ||
                         redir_op_kind == redirection_utils::RedirectionOperator::DupOutput) {

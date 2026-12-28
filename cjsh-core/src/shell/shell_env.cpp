@@ -177,8 +177,7 @@ inline char** cjsh_environ() {
 }
 #endif
 
-// Every name that was in the process environment at startup or later passed to
-// set_process_env. A 1024-bit bloom filter rejects absent names without hashing.
+// Track live process names. A Bloom filter rejects most misses without hashing the full name.
 struct ProcessEnvNameSet {
     std::unordered_set<std::string> names;
     std::array<std::uint64_t, 16> bloom{};
@@ -198,11 +197,11 @@ struct ProcessEnvNameSet {
         return {h1, h2};
     }
 
-    void record(std::string_view name) {
+    auto record(std::string_view name) {
         const auto [h1, h2] = bloom_bits(name);
         bloom[h1 >> 6U] |= (std::uint64_t{1} << (h1 & 63U));
         bloom[h2 >> 6U] |= (std::uint64_t{1} << (h2 & 63U));
-        (void)names.emplace(name);
+        return names.emplace(name);
     }
 
     bool might_contain(const std::string& name) const {
@@ -228,13 +227,15 @@ struct ProcessEnvNameSet {
     }
 
     void sync_from_environ() {
+        names.clear();
+        bloom.fill(0);
         char** env = cjsh_environ();
         seen_environ = env;
         size_t len = 0;
         if (env != nullptr) {
             for (; env[len] != nullptr; ++len) {
                 const std::string_view entry(env[len]);
-                record(entry.substr(0, entry.find('=')));
+                (void)record(entry.substr(0, entry.find('=')));
             }
         }
         seen_length = len;
@@ -289,6 +290,9 @@ ProcessEnvNameSet& process_env_names() {
         initial.sync_from_environ();
         return initial;
     }();
+    if (!set.environ_unchanged()) {
+        set.sync_from_environ();
+    }
     return set;
 }
 
@@ -341,9 +345,9 @@ void setup_environment_variables(const char* argv0) {
         shell_value = existing_shell_value;
     }
 
-    (void)unsetenv("0");
-    (void)unsetenv("?");
-    (void)unsetenv("!");
+    (void)unset_process_env("0");
+    (void)unset_process_env("?");
+    (void)unset_process_env("!");
     env_vars().insert_or_assign("0", argv0 != nullptr ? argv0 : "cjsh");
 
     // a usable inherited SHELL describes the caller's chosen shell and wins over
@@ -475,13 +479,11 @@ void setup_environment_variables(const char* argv0) {
         getenv("USER") == nullptr || getenv("LOGNAME") == nullptr || synthesize_home;
     const struct passwd* pw = needs_account ? getpwuid(getuid()) : nullptr;
 
-    if (!needs_account || pw != nullptr) {
-        auto env_vars = setup_user_system_vars(
-            pw, shell ? shell->get_builtins()->get_current_directory() : std::string{});
-
-        for (const auto& [name, value] : env_vars) {
-            (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
-        }
+    // Only account defaults require a passwd entry. A container UID can lack one.
+    const auto defaults = setup_user_system_vars(
+        pw, shell ? shell->get_builtins()->get_current_directory() : std::string{});
+    for (const auto& [name, value] : defaults) {
+        (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
     }
 }
 
@@ -934,24 +936,29 @@ std::string quote_backslash_value(std::string_view value) {
 
 int set_process_env(const char* name, const char* value, int overwrite) {
     auto& env_set = process_env_names();
-    env_set.record(name);
+    const auto [entry, inserted] = env_set.record(name);
     const int rc = setenv(name, value, overwrite);
     if (rc == 0) {
+        env_set.note_env_mutation();
+    } else if (inserted) {
+        env_set.names.erase(entry);
+    }
+    return rc;
+}
+
+int unset_process_env(const std::string& name) {
+    auto& env_set = process_env_names();
+    const int rc = unsetenv(name.c_str());
+    if (rc == 0) {
+        // Other live names can share either filter bit.
+        env_set.names.erase(name);
         env_set.note_env_mutation();
     }
     return rc;
 }
 
 bool process_env_may_have(const std::string& name) {
-    auto& env_set = process_env_names();
-    if (env_set.might_contain(name)) {
-        return true;
-    }
-    if (env_set.environ_unchanged()) {
-        return false;
-    }
-    env_set.sync_from_environ();
-    return env_set.might_contain(name);
+    return process_env_names().might_contain(name);
 }
 
 // Preserve inherited and explicit exports. Allexport also exports new assignments.
@@ -960,7 +967,7 @@ void mirror_set_to_process_env(const std::string& name, const std::string& value
         !exported_names.empty() && exported_names.find(name) != exported_names.end();
     const bool allexport = shell && shell->get_shell_option(ShellOption::Allexport);
     if ((explicit_export || allexport ||
-         (process_env_names().might_contain(name) && getenv(name.c_str()) != nullptr)) &&
+         (process_env_may_have(name) && getenv(name.c_str()) != nullptr)) &&
         is_valid_env_name(name)) {
         if (!explicit_export) {
             exported_names.insert(name);
@@ -979,8 +986,8 @@ void mirror_unset_from_process_env(const std::string& name) {
     if (!exported_names.empty()) {
         exported_names.erase(name);
     }
-    if (process_env_may_have(name) && unsetenv(name.c_str()) == 0) {
-        process_env_names().note_env_mutation();
+    if (process_env_may_have(name)) {
+        (void)unset_process_env(name);
     }
     variable_changed(name);
 }
@@ -1470,8 +1477,8 @@ void TemporaryEnvAssignmentScope::restore(Backup& backup) {
     if (mirror_process_env_) {
         if (backup.process_value) {
             (void)cjsh_env::set_process_env(backup.name.c_str(), backup.process_value->c_str(), 1);
-        } else if (unsetenv(backup.name.c_str()) == 0) {
-            process_env_names().note_env_mutation();
+        } else {
+            (void)unset_process_env(backup.name);
         }
     }
     if (backup.shell_value) {
@@ -1722,8 +1729,8 @@ ReplacementShellLevel::ReplacementShellLevel() {
 ReplacementShellLevel::~ReplacementShellLevel() {
     if (was_set) {
         (void)cjsh_env::set_process_env("SHLVL", previous.c_str(), 1);
-    } else if (unsetenv("SHLVL") == 0) {
-        process_env_names().note_env_mutation();
+    } else {
+        (void)unset_process_env("SHLVL");
     }
 }
 

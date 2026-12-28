@@ -2300,6 +2300,11 @@ c_c
            "(( 1 )); echo status:$?", "status:127\n", flags=dash)
     native("dash treats unset arithmetic variables as zero",
            'set -u; x=$(( y + 5 )); echo "x=$x"', "x=5\n", flags=dash)
+    native("dash treats consecutive signs as separate operators",
+           'n=3; echo "$((++n)) $n $((--n)) $n $((n++4)) $((n--4))"',
+           "3 3 3 3 7 7\n", flags=dash)
+    native("dash requires an operand after consecutive signs", 'n=3; echo "$((n++))"',
+           "", 2, dash)
     native("dash rejects quotes in arithmetic expansion",
            'echo $(( "1 + 2" * 3 ))', "", 2, dash)
     native("dash rejects expression-valued arithmetic variables",

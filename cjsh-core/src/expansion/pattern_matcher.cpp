@@ -883,13 +883,13 @@ enum class SimplePatternKind : std::uint8_t {
     General,
     MatchAny,
     ExactLiteral,
-    Prefix,
-    Suffix,
+    SingleStar,
 };
 
 struct CompiledAlternative {
     std::vector<PatternNode> nodes;
     std::string simple_literal;
+    size_t prefix_size = 0;
     SimplePatternKind simple_kind = SimplePatternKind::General;
     bool has_extended_group = false;
 };
@@ -935,21 +935,19 @@ CompiledAlternative compile_alternative(std::vector<PatternNode> nodes) {
     alt.has_extended_group = std::any_of(
         alt.nodes.begin(), alt.nodes.end(),
         [](const PatternNode& node) { return node.kind == PatternNodeKind::ExtendedGroup; });
-    if (std::all_of(alt.nodes.begin(), alt.nodes.end(), is_literal)) {
+    const auto first = alt.nodes.begin();
+    const auto last = alt.nodes.end();
+    const auto star = std::find_if_not(first, last, is_literal);
+    if (star == last) {
         alt.simple_kind = SimplePatternKind::ExactLiteral;
-        std::for_each(alt.nodes.begin(), alt.nodes.end(), append_literal);
-        return alt;
-    }
-    const bool leading_star = alt.nodes.front().kind == PatternNodeKind::AnyString;
-    const bool trailing_star = alt.nodes.back().kind == PatternNodeKind::AnyString;
-    if (alt.nodes.size() == 1) {
-        alt.simple_kind = leading_star ? SimplePatternKind::MatchAny : SimplePatternKind::General;
-    } else if (leading_star && std::all_of(alt.nodes.begin() + 1, alt.nodes.end(), is_literal)) {
-        alt.simple_kind = SimplePatternKind::Suffix;
-        std::for_each(alt.nodes.begin() + 1, alt.nodes.end(), append_literal);
-    } else if (trailing_star && std::all_of(alt.nodes.begin(), alt.nodes.end() - 1, is_literal)) {
-        alt.simple_kind = SimplePatternKind::Prefix;
-        std::for_each(alt.nodes.begin(), alt.nodes.end() - 1, append_literal);
+        std::for_each(first, last, append_literal);
+    } else if (star->kind == PatternNodeKind::AnyString &&
+               std::all_of(star + 1, last, is_literal)) {
+        std::for_each(first, star, append_literal);
+        alt.prefix_size = alt.simple_literal.size();
+        std::for_each(star + 1, last, append_literal);
+        alt.simple_kind = alt.simple_literal.empty() ? SimplePatternKind::MatchAny
+                                                     : SimplePatternKind::SingleStar;
     }
     return alt;
 }
@@ -1049,21 +1047,30 @@ bool PatternMatcher::matches_pattern(const std::string& text, const std::string&
                         return true;
                     }
                     continue;
-                case SimplePatternKind::Prefix:
-                    if (text.size() >= alternative.simple_literal.size() &&
-                        text.compare(0, alternative.simple_literal.size(),
-                                     alternative.simple_literal) == 0) {
+                case SimplePatternKind::SingleStar: {
+                    const auto& literal = alternative.simple_literal;
+                    const size_t prefix = alternative.prefix_size;
+                    const size_t suffix = literal.size() - prefix;
+                    if (text.size() < literal.size() ||
+                        (prefix != 0 && text.compare(0, prefix, literal, 0, prefix) != 0) ||
+                        (suffix != 0 && text.compare(text.size() - suffix, suffix, literal, prefix,
+                                                     suffix) != 0)) {
+                        continue;
+                    }
+                    if (prefix == 0 || suffix == 0 || compiled.character_limit == 1) {
+                        return true;
+                    }
+                    // A star between literals must end at a character boundary.
+                    const size_t end = text.size() - suffix;
+                    size_t pos = prefix;
+                    while (pos < end) {
+                        pos = character_end(text, pos);
+                    }
+                    if (pos == end) {
                         return true;
                     }
                     continue;
-                case SimplePatternKind::Suffix:
-                    if (text.size() >= alternative.simple_literal.size() &&
-                        text.compare(text.size() - alternative.simple_literal.size(),
-                                     alternative.simple_literal.size(),
-                                     alternative.simple_literal) == 0) {
-                        return true;
-                    }
-                    continue;
+                }
                 case SimplePatternKind::General:
                     if (matches_simple_sequence(alternative.nodes, text)) {
                         return true;

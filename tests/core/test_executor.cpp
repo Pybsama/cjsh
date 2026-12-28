@@ -30,6 +30,7 @@
 #include <sysexits.h>
 #include <unistd.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -67,6 +68,37 @@ int main() {
             (void)std::fprintf(stderr, "[FAIL] %s\n", message);
         }
     };
+    {
+        constexpr std::array session_options = {ShellOption::Monitor,    ShellOption::Vi,
+                                                ShellOption::Emacs,      ShellOption::History,
+                                                ShellOption::Hashall,    ShellOption::Noexec,
+                                                ShellOption::LoginShell, ShellOption::Ignoreeof};
+        const auto saved = shell->capture_option_snapshot();
+        for (bool value : {false, true}) {
+            for (bool specified : {false, true}) {
+                auto requested = saved;
+                requested.values.fill(value);
+                requested.explicit_flags.fill(specified);
+                shell->restore_option_snapshot(requested);
+                const auto restored = shell->capture_option_snapshot();
+                shell->apply_scoped_dialect_options(config::ShellDialect::Bash, nullptr);
+                const auto scoped = shell->capture_option_snapshot();
+                for (const auto& descriptor : get_shell_option_descriptors()) {
+                    const auto option = descriptor.option;
+                    const auto i = static_cast<size_t>(option);
+                    const bool keep = std::find(session_options.begin(), session_options.end(),
+                                                option) != session_options.end();
+                    const auto& expected = keep ? saved : requested;
+                    check(restored.values[i] == expected.values[i] &&
+                              restored.explicit_flags[i] == expected.explicit_flags[i] &&
+                              scoped.values[i] == (keep && saved.values[i]) &&
+                              scoped.explicit_flags[i] == (keep && saved.explicit_flags[i]),
+                          (std::string("check scoped option ") + descriptor.name).c_str());
+                }
+            }
+        }
+        shell->restore_option_snapshot(saved);
+    }
     Exec& executor = *shell->executor;
     (void)cjsh_env::set_shell_variable_value("PIPESTATUS", "stale");
     pipeline_status_utils::apply_execution_status_env(17, nullptr);

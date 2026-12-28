@@ -67,6 +67,20 @@ else
     pass_test "echo builtin"
 fi
 
+OUT=$("$CJSH_PATH" --no-config -c '
+    i=0
+    a=(0 1)
+    declare -n POSIXLY_CORRECT="a[i++]"
+    echo hello
+    printf "%s" "$i"
+')
+if [ "$OUT" = "hello
+1" ]; then
+    pass_test "echo evaluates the POSIXLY_CORRECT subscript once"
+else
+    fail_test "echo changed the POSIXLY_CORRECT subscript result ($OUT)"
+fi
+
 OUT=$("$CJSH_PATH" -c "echo -n 'no newline'")
 if [ "$OUT" != "no newline" ]; then
     fail_test "echo -n option (got '$OUT')"

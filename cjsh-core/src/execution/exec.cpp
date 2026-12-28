@@ -29,6 +29,7 @@
 #include "exec.h"
 
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -130,10 +131,27 @@ int save_fd_high(int fd) {
     return cjsh_filesystem::dup_cloexec(fd, 10);
 }
 
+// Check for pending bytes and errors without a stream lock after each builtin.
+bool stream_is_clean(FILE* stream) {
+#if defined(__APPLE__)
+    return stream->_p == stream->_bf._base && ferror_unlocked(stream) == 0;
+#elif defined(__GLIBC__)
+    return __fpending(stream) == 0 && ferror_unlocked(stream) == 0;
+#else
+    (void)stream;
+    return false;
+#endif
+}
+
 // Flush the C++ and C standard streams. When a write failed, as to a closed stdout,
 // drop the unwritten bytes and clear the error state, so later output still works.
 // Return the errno of the failure, or 0.
 int flush_output_streams() {
+    // cjsh keeps the standard C++ streams synchronized with stdio.
+    if (stream_is_clean(stdout) && stream_is_clean(stderr) && std::cout.good() &&
+        std::cerr.good() && std::clog.good()) {
+        return 0;
+    }
     int error = 0;
     (void)std::cout.flush();
     (void)std::cerr.flush();
@@ -173,18 +191,6 @@ int report_write_error(const std::string& command_name, int write_error, int sta
                  std::string("write error: ") + std::strerror(write_error),
                  {}});
     return status == 0 ? EXIT_FAILURE : status;
-}
-
-// True when stdout holds no unwritten byte and no error. The check takes no stream lock,
-// because it runs after each builtin.
-bool stdout_is_clean() {
-#if defined(__APPLE__)
-    return stdout->_p == stdout->_bf._base && ferror_unlocked(stdout) == 0;
-#elif defined(__GLIBC__)
-    return __fpending(stdout) == 0 && ferror_unlocked(stdout) == 0;
-#else
-    return false;
-#endif
 }
 
 pid_t fork_command_child(bool background = false) {
@@ -229,14 +235,33 @@ bool can_tail_exec_external(bool monitor_mode, const std::string& cached_exec_pa
                        [](const auto& assignment) { return assignment.first != "PATH"; });
 }
 
-// Return the output of an echo stage that fits in an empty pipe.
-std::optional<std::string> inline_pipeline_echo(const std::vector<std::string>& args) {
-    constexpr size_t kMaxInlinePipeBytes = 4096;
-    if (args[0] != "echo" || (args.size() == 2 && (args[1] == "--help" || args[1] == "-h"))) {
+// Return the output of a builtin that can write to an empty pipe without a child.
+std::optional<std::string> inline_pipeline_output(const std::vector<std::string>& args) {
+    if (args.empty() || (args[0] != "echo" && args[0] != "printf") || !shell ||
+        !shell->get_builtins() || !shell->get_builtins()->is_builtin_command(args[0]) ||
+        shell->get_shell_option(ShellOption::Xtrace) ||
+        trap_manager_has_active_traps_for_current_pid()) {
+        return std::nullopt;
+    }
+    auto* interpreter = shell->get_interpreter();
+    if (interpreter && (interpreter->resolves_to_function(args[0]) ||
+                        interpreter->get_variable_manager().has_any_nameref())) {
+        return std::nullopt;
+    }
+    // A literal format writes its bytes once, without a newline.
+    if (args[0] == "printf") {
+        if (args.size() != 2 || args[1].size() > _POSIX_PIPE_BUF || args[1].rfind('-', 0) == 0 ||
+            args[1].find_first_of("%\\") != std::string::npos) {
+            return std::nullopt;
+        }
+        return args[1];
+    }
+    if (args.size() == 2 && (args[1] == "--help" || args[1] == "-h")) {
         return std::nullopt;
     }
     std::string payload = format_echo(args);
-    if (payload.size() > kMaxInlinePipeBytes) {
+    constexpr size_t kMaxInlineEchoBytes = 4096;
+    if (payload.size() > kMaxInlineEchoBytes) {
         return std::nullopt;
     }
     return payload;
@@ -246,8 +271,9 @@ bool try_write_inline_pipe_stage(int write_fd, std::string_view payload) {
     if (write_fd < 0) {
         return false;
     }
-    if (payload.empty()) {
-        return true;
+    // The first stage owns an empty pipe. An atomic write needs no change to its flags.
+    if (payload.size() <= _POSIX_PIPE_BUF) {
+        return cjsh_filesystem::write_all(write_fd, payload).is_ok();
     }
     const int original_flags = fcntl(write_fd, F_GETFL);
     if (original_flags < 0 || fcntl(write_fd, F_SETFL, original_flags | O_NONBLOCK) < 0) {
@@ -1654,7 +1680,7 @@ int extract_exit_code(int status) {
 
 int flush_command_output(const std::string& command_name, int status) {
     // Most builtins write nothing.
-    if (stdout_is_clean() && !std::cout.fail()) {
+    if (stream_is_clean(stdout) && !std::cout.fail()) {
         return status;
     }
     // stderr has no buffer, so only stdout can hold output.
@@ -2667,16 +2693,11 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 break;
             }
 
-            if (direct_nonmonitor_pipeline && !shell_is_interactive && i == 0 &&
+            if (direct_nonmonitor_pipeline && !run_lastpipe_in_shell && i == 0 &&
                 commands.size() >= 2 && !cmd.prepare_in_child && !cmd.tree_action &&
-                cmd.redirection_order.empty() && cmd.process_substitutions.empty() &&
-                cmd.assignment_word_count == 0 && !cmd.args.empty() && cmd.args[0] == "echo" &&
-                !SignalHandler::in_substitution() &&
-                (!shell || !shell->get_shell_option(ShellOption::Xtrace))) {
-                ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
-                const bool is_function =
-                    interpreter != nullptr && interpreter->resolves_to_function("echo");
-                const auto payload = is_function ? std::nullopt : inline_pipeline_echo(cmd.args);
+                cmd.redirection_order.empty() && substitutions == nullptr &&
+                cmd.assignment_word_count == 0 && !SignalHandler::in_substitution()) {
+                const auto payload = inline_pipeline_output(cmd.args);
                 if (payload && try_write_inline_pipe_stage(pipes[0][1], *payload)) {
                     cjsh_filesystem::safe_close(std::exchange(pipes[0][1], -1));
                     stage_statuses[0] = 0;

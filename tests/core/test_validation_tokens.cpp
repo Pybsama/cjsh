@@ -168,6 +168,23 @@ bool test_validation_scanning_edges() {
                 "effective character scanning preserves byte offsets and stops at the callback") &&
          ok;
 
+    for (const std::string& input : std::vector<std::string>{
+             "true >/dev/null", "echo >$(printf '%s' 'a b') >&2", "echo \"a b\" \\$name # comment",
+             "items=(one 'two words')", "cat <<EOF\n$(echo text)\nEOF", "echo $(unfinished"}) {
+        const syntax::QuoteMap full(input);
+        bool same = !full.scan().tokens.empty();
+        for_each_effective_char(
+            input, false, true, [&](size_t offset, char, const QuoteState& state, size_t&) {
+                same = same && state.quotes.scan().tokens.empty() &&
+                       state.quotes.scan().complete == full.scan().complete &&
+                       state.quotes.scan().regions.size() == full.scan().regions.size() &&
+                       state.quotes.quote(offset) == full.quote(offset) &&
+                       state.quotes.escaped(offset) == full.escaped(offset);
+                return IterationAction::Continue;
+            });
+        ok = expect(same, "character validation preserves quote data without storing tokens") && ok;
+    }
+
     const auto incomplete_loop =
         analyze_for_loop_syntax({"for", "((i=0;", "i<3;", "i++"}, "for ((i=0; i<3; i++");
     ok = expect(incomplete_loop.incomplete,
@@ -726,6 +743,34 @@ bool test_expression_and_redirection_diagnostics() {
         {R"SH(echo text >&2 3<&$source 4>&- >"path with spaces" >$(printf '%s' 'other path'))SH"});
     ok = expect(closed.empty() && descriptors.empty(),
                 "Quoted delimiters and valid redirection operands pass validation") &&
+         ok;
+    const std::string plain = "true >" + std::string(1024, 'a') + " >&bad";
+    const std::string substitution = "true >$(printf '%s' 'a b') >&bad";
+    const auto mixed = interpreter->validate_redirection_syntax(
+        {"true >'a b' >&-", plain, substitution, R"(true >"output > log" >&2)",
+         "true >a\\ b > \t"});
+    ok = expect(mixed.size() == 3 && mixed[0].error_code == "RED002" &&
+                    mixed[0].position.line_number == 2 &&
+                    mixed[0].position.column_start == plain.size() - 3 &&
+                    mixed[0].position.column_end == plain.size() &&
+                    mixed[1].error_code == "RED002" && mixed[1].position.line_number == 3 &&
+                    mixed[1].position.column_start == substitution.size() - 3 &&
+                    mixed[1].position.column_end == substitution.size() &&
+                    mixed[2].error_code == "RED001" && mixed[2].position.line_number == 5,
+                "redirection targets use the quotes and substitutions on their own line") &&
+         ok;
+    const auto arrays = interpreter->validate_array_syntax(
+        {"items=('(' ')')", "items=(foo", R"SH(items=(one "$(echo text)"))SH"});
+    ok = expect(arrays.size() == 1 && arrays[0].error_code == "SYN009" &&
+                    arrays[0].position.line_number == 2,
+                "only the middle array lacks a closing parenthesis") &&
+         ok;
+    const auto expansions = interpreter->validate_parameter_expansions(
+        {"echo $(echo 'ok')", "echo $(missing", "echo \\$(literal", "echo `missing"});
+    ok = expect(expansions.size() == 2 && expansions[0].error_code == "SYN005" &&
+                    expansions[0].position.line_number == 2 &&
+                    expansions[1].error_code == "SYN006" && expansions[1].position.line_number == 4,
+                "unclosed substitutions do not change how the next line treats escapes") &&
          ok;
     return ok;
 }

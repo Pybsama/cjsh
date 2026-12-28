@@ -153,6 +153,30 @@ if [ "$status" -eq 2 ] && printf "%s" "$output" | grep -Fq POSIX008 && [ ! -e "$
 else
     fail "Expected status 2 and POSIX008, got status=$status output=$output"
 fi
+log_test "a loop checks its entire body again after a dialect change"
+output=$("$SHELL_TO_TEST" --no-config --dialect dash -c '
+    for i in 1 2; do
+        echo "$i"
+        if false; then echo "${x^^}"; fi
+        cjshopt dialect posix
+    done' 2>&1)
+status=$?
+if [ "$status" -eq 2 ] && [ "$output" = "1
+cjsh: syntax error: [POSIX014] Parameter expansion is disabled in POSIX mode" ]; then
+    pass
+else
+    fail "Expected only the first iteration and POSIX014, got status=$status output=$output"
+fi
+
+log_test "a switch to dash checks the next pipeline"
+output=$("$SHELL_TO_TEST" --no-config -c 'cjshopt dialect dash; [[ x ]]' 2>&1)
+status=$?
+if [ "$status" -eq 2 ] && printf "%s" "$output" | grep -Fq POSIX001; then
+    pass
+else
+    fail "Expected status 2 and POSIX001, got status=$status output=$output"
+fi
+
 run_expect_posix_code "here-string disabled" "cat <<< hi" "POSIX004"
 run_expect_posix_code "process substitution input disabled" "cat <(echo hi)" "POSIX003"
 run_expect_posix_code "process substitution output disabled" "echo hi > >(cat)" "POSIX003"

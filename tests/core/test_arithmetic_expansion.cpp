@@ -30,9 +30,11 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "arithmetic_evaluator.h"
@@ -145,8 +147,8 @@ void test_arithmetic_cases(test_support::Counts& counts) {
         }
     }
 
-    // Exercise bytecode compiler fallbacks: deep unary, deep assignment, >64 ops, and reentrancy.
-    {
+    // Repeat each case so the bytecode compiler sees the same input twice.
+    for (int pass = 0; pass < 2; ++pass) {
         std::map<std::string, long long> vars;
         ArithmeticEvaluator eval(
             [&](const std::string& name) { return vars[name]; },
@@ -173,7 +175,7 @@ void test_arithmetic_cases(test_support::Counts& counts) {
         counts.check(test_support::expect(eval.evaluate(many_ops) == 71,
                                           "expressions over 64 ops fall back cleanly"));
 
-        // Reentrant evaluation of the exact same expression exercises slot.active > 0.
+        // A variable read can reenter the same expression.
         int depth = 0;
         const std::string reentrant_expr = "(r + 1) * 2";
         ArithmeticEvaluator reentrant_eval(
@@ -218,6 +220,282 @@ void test_arithmetic_cases(test_support::Counts& counts) {
                                               fast_eval.evaluate("(a * 2) - b") == 19,
                                           "fast callback constructor evaluates simple and cached"));
     }
+}
+
+void test_dash_integer_operations(test_support::Counts& counts) {
+    const auto evaluate = [](const std::string& expression, long long x, long long y,
+                             bool dash = true) {
+        std::vector<std::string> effects;
+        ArithmeticEvaluator evaluator(
+            [&](const std::string& name) {
+                effects.push_back(name);
+                return name == "x" ? x : y;
+            },
+            [&](const std::string& name, long long value) {
+                effects.push_back(name + "=" + std::to_string(value));
+                (name == "x" ? x : y) = value;
+            });
+        std::optional<long long> result;
+        std::string error;
+        try {
+            result = evaluator.evaluate(expression, nullptr, dash);
+        } catch (const ArithmeticError& e) {
+            error = e.what();
+        }
+        return std::make_tuple(result, x, y, error, effects);
+    };
+    // Parentheses skip the simple evaluator. Padding keeps the expression above the cache limit.
+    const std::string padding(1024, ' ');
+    for (const char* op : {"+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=", "=",
+                           "+=", "-=", "*=", "/=", "%=", "++", "--"}) {
+        const std::string expression = std::string("x") + op + "y";
+        std::string direct = padding;
+        direct.append("(").append(expression).append(")");
+        for (long long x : {LLONG_MIN, -7LL, 0LL, 7LL, LLONG_MAX}) {
+            for (long long y : {-1LL, 0LL, 1LL, 3LL, LLONG_MAX}) {
+                const bool same = evaluate(expression, x, y) == evaluate(direct, x, y);
+                if (!counts.check(same)) {
+                    (void)std::fprintf(stderr, "[FAIL] dash %s with x=%lld and y=%lld\n",
+                                       expression.c_str(), x, y);
+                }
+            }
+        }
+    }
+
+    const auto compare = [&](const std::string& expression) {
+        const std::string padded = padding + expression;
+        for (bool dash : {true, false, true, false}) {
+            for (long long x : {LLONG_MIN, -1LL, 0LL, 1LL, 3LL, LLONG_MAX}) {
+                const auto direct = evaluate(padded, x, 3, dash);
+                if (!counts.check(evaluate(expression, x, 3, dash) == direct)) {
+                    (void)std::fprintf(stderr, "[FAIL] %s %s with x=%lld\n",
+                                       dash ? "dash" : "native", expression.c_str(), x);
+                }
+            }
+        }
+    };
+    // Check the first parse, repeated reads, and both directions of a dialect switch.
+    for (const char* expression : {"x + y * 3",
+                                   "x % 2 ? (y += x) : (y *= 2)",
+                                   "x && (y = 3)",
+                                   "x || (y ^= 4)",
+                                   "x = y = 7",
+                                   "x <<= y + 1",
+                                   "(x=2) + (y=x*3)",
+                                   "y / (x - 1)",
+                                   "y % (x + 1)",
+                                   "x && (y / 0)",
+                                   "x ? y : (1/0)",
+                                   "x + 0x10 - 010",
+                                   "(x * y + 3) & 255",
+                                   "++x + y",
+                                   "--x + y",
+                                   "x++",
+                                   "x--",
+                                   "x++ + y",
+                                   "x-- - y",
+                                   "+ ++x - y",
+                                   "- --x + y",
+                                   "(+x) + (-y)",
+                                   "x += ++y",
+                                   "y -= --x",
+                                   "x+++y",
+                                   "x---y",
+                                   "x+ +y",
+                                   "x- -y",
+                                   "x**y",
+                                   "y**x",
+                                   "(y ** x) + 2",
+                                   "2 ** 3 ** x   + y",
+                                   "x < 0 ? 4 ** x : y",
+                                   "x >= 0 || (y ** x)",
+                                   "(x = -1, y ** x) * 2",
+                                   "x **= y",
+                                   "x=1,y=2",
+                                   "2#101 + x",
+                                   "16#FF - x",
+                                   "x && (y = 2#10)",
+                                   "x ? (y = 1) : (y = 2)",
+                                   "x == 0 ? 7 : (y /= x)",
+                                   "x || (y = 4, y + 1)",
+                                   "x && (y ** 2)",
+                                   "(x << y) ^ (x >> 2)",
+                                   "x == y || (x &= ~y)",
+                                   "x ? y : (1 + )",
+                                   "0 && ++x",
+                                   "x ? y++ : --y"}) {
+        compare(expression);
+    }
+
+    // Cross the limits of 64 instructions and 512 bytes under both grammars.
+    std::string sum = "(++x)";
+    for (int i = 1; i <= 32; ++i) {
+        sum += "+1";
+        if (i >= 31) {
+            compare(sum);
+            compare("y=" + sum);
+        }
+    }
+    for (size_t size : {511U, 512U, 513U}) {
+        for (const std::string expression : {"(++x) + y", "y ** x + 2", "x ? (y += 2) : --y"}) {
+            compare(std::string(size - expression.size(), ' ') + expression);
+        }
+    }
+}
+
+void test_resolved_targets(test_support::Counts& counts) {
+    struct State {
+        int resolutions = 0;
+        std::map<std::string, long long> variables;
+        ArithmeticEvaluator* nested = nullptr;
+    } state;
+    ArithmeticEvaluator evaluator(
+        &state,
+        [](void* context, std::string_view name) {
+            return static_cast<State*>(context)->variables.at(std::string(name));
+        },
+        [](void* context, std::string_view name, long long value) {
+            static_cast<State*>(context)->variables[std::string(name)] = value;
+        },
+        [](void* context, std::string_view name) {
+            auto& current = *static_cast<State*>(context);
+            const int index = current.resolutions++;
+            if (current.nested && name == "a[computed]") {
+                return "a[" + std::to_string(current.nested->evaluate("1 + 1")) + "]";
+            }
+            return name == "a[next]" ? "a[" + std::to_string(index) + "]" : std::string(name);
+        });
+    for (int round = 0; round < 3; ++round) {
+        state = {0, {{"a[0]", 2}, {"a[1]", 3}, {"a[2]", 4}}};
+        counts.check(
+            test_support::expect(evaluator.evaluate("a[next] += a[next] * a[next]") == 14 &&
+                                     state.resolutions == 3 && state.variables.at("a[0]") == 14,
+                                 "later subscripts preserve the first target"));
+        state.resolutions = 0;
+        counts.check(test_support::expect(
+            evaluator.evaluate("a[next] = a[next] = a[2]") == 4 && state.resolutions == 3 &&
+                state.variables.at("a[0]") == 4 && state.variables.at("a[1]") == 4,
+            "chained assignments keep both targets"));
+        state.resolutions = 0;
+        counts.check(test_support::expect(evaluator.evaluate("0 && a[next]") == 0 &&
+                                              evaluator.evaluate("1 || a[next]") == 1 &&
+                                              state.resolutions == 0,
+                                          "short circuit operators skip subscript resolution"));
+        bool rejected = false;
+        try {
+            (void)evaluator.evaluate("a[next] /= 0");
+        } catch (const ArithmeticError&) {
+            rejected = true;
+        }
+        counts.check(test_support::expect(
+            rejected && state.resolutions == 1 && state.variables.at("a[0]") == 4,
+            "division by zero preserves the target"));
+    }
+    state = {0, {{"a[0]", 2}, {"a[2]", 5}}, &evaluator};
+    std::optional<long long> result;
+    try {
+        result = evaluator.evaluate("a[next] += a[computed] * 3");
+    } catch (const ArithmeticError& error) {
+        (void)std::fprintf(stderr, "%s\n", error.what());
+    }
+    counts.check(test_support::expect(
+        result == 17 && state.variables.at("a[0]") == 17 && state.resolutions == 2,
+        "a nested subscript preserves the outer expression and target"));
+}
+
+void test_nested_arithmetic(test_support::Counts& counts) {
+    long long saved = 0;
+    ArithmeticEvaluator evaluator(
+        [&, sequence = 0LL](const std::string& name) mutable -> long long {
+            if (name == "nested") {
+                return evaluator.evaluate("(1+2)*3", nullptr, true);
+            }
+            if (name == "recover") {
+                try {
+                    (void)evaluator.evaluate("0 && (1 + )");
+                } catch (const ArithmeticError&) {
+                    return 4;
+                }
+                return -1;
+            }
+            if (name == "pair") {
+                return evaluator.evaluate("step + step");
+            }
+            return name == "step" ? ++sequence : 4;
+        },
+        [&](const std::string&, long long value) {
+            saved = value;
+            (void)evaluator.evaluate("4-2");
+        });
+    const auto check = [&](const char* expression, long long expected) {
+        std::optional<long long> result;
+        try {
+            result = evaluator.evaluate(expression);
+        } catch (const ArithmeticError& error) {
+            (void)std::fprintf(stderr, "%s\n", error.what());
+        }
+        counts.check(test_support::expect(result == expected, expression));
+    };
+    check("nested + a[i] * 2", 17);
+    check("a[i] + nested * 2", 22);
+    check("recover + a[i] * 3", 16);
+    check("recover + x", 8);
+    check("(a[i]=nested) + 1", 10);
+    counts.check(test_support::expect(saved == 9, "a nested read supplies the assignment value"));
+    check("(a[i]=7) + 1", 8);
+    counts.check(test_support::expect(saved == 7, "a nested write preserves the assignment value"));
+    check("pair + step", 6);
+    check("nested + a[i] * 2", 17);
+    check("nested * 2 + 1", 19);
+
+    // The callback can enter the same cache slot under a different grammar.
+    const std::string text = "(++x) + y * 3";
+    bool inside = false;
+    bool outer_dash = false;
+    ArithmeticEvaluator recursive(
+        [&](const std::string& name) -> long long {
+            if (name == "y") {
+                return 2;
+            }
+            if (inside) {
+                return 4;
+            }
+            inside = true;
+            const auto nested = recursive.evaluate(text, nullptr, !outer_dash);
+            inside = false;
+            return nested;
+        },
+        [&](const std::string&, long long value) { saved = value; });
+    for (bool dash : {true, true, false, false, true, false}) {
+        outer_dash = dash;
+        saved = 0;
+        counts.check(test_support::expect(
+            recursive.evaluate(text, nullptr, dash) == 17 && saved == (dash ? 5 : 11),
+            "nested dialects share text and isolate their operators"));
+    }
+
+    // The final callback compiles the same text in dash while 256 native calls use it.
+    const std::string repeated = "next + ++x * 2";
+    int remaining = 0;
+    int writes = 0;
+    ArithmeticEvaluator deep(
+        [&](const std::string& name) -> long long {
+            if (name == "x") {
+                return 1;
+            }
+            if (remaining == 0) {
+                return 0;
+            }
+            --remaining;
+            return deep.evaluate(repeated, nullptr, remaining == 0);
+        },
+        [&](const std::string&, long long) { ++writes; });
+    (void)deep.evaluate(repeated);
+    (void)deep.evaluate(repeated);
+    remaining = 256;
+    writes = 0;
+    counts.check(test_support::expect(deep.evaluate(repeated) == 1026 && writes == 256,
+                                      "an active native program survives a nested dash compile"));
 }
 
 void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {
@@ -338,6 +616,9 @@ void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {
 int main() {
     test_support::Counts counts;
     test_arithmetic_cases(counts);
+    test_dash_integer_operations(counts);
+    test_resolved_targets(counts);
+    test_nested_arithmetic(counts);
     test_arithmetic_errors_and_recovery(counts);
     counts.report();
     return counts.failed == 0 ? 0 : 1;

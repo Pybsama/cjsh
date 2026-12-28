@@ -63,7 +63,7 @@ enum class Quote : std::uint8_t {
 // and of validation read quotes here, and keep no quote state of their own.
 class QuoteMap {
    public:
-    QuoteMap(std::string_view text, const GrammarRules& rules);
+    QuoteMap(std::string_view text, const GrammarRules& rules, bool keep_tokens = true);
     explicit QuoteMap(std::string_view text);
 
     // The quote around byte i. At or after the end of the text, the quote that is

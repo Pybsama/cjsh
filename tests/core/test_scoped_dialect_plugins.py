@@ -64,14 +64,16 @@ def exercise(binary, group, home):
     rc_lines = ["PS1='PLAINMARK'"]
     if group == "hooks":
         rc_lines.append(
-            r"""eval --dialect bash "$(cat <<'__BASH_INIT__'
-render_bash_prompt() { printf 'BSHMARK'; }
+            r"""render_bash_prompt() { printf 'BSHMARK_%s_%s' "$BASH_PROMPT_MARK" "$(cjshopt dialect status)"; }
+NATIVE_PROMPT_MARK=NATIVEMARK
+eval --dialect bash "$(cat <<'__BASH_INIT__'
+BASH_PROMPT_MARK=expanded
 PS1='$(render_bash_prompt)'
 PROMPT_COMMAND=('printf "pc=%s:%s;" "$?" "${PIPESTATUS[*]}"')
 PS0='$(printf "PS0_RAN:")'
-bash_widget() { READLINE_LINE="w_${BASH_VERSINFO[0]}_${RANDOM:+ok}"; READLINE_POINT=${#READLINE_LINE}; }
+bash_widget() { READLINE_LINE="w_${BASH_VERSINFO[0]}_${RANDOM:+ok}_$(cjshopt dialect status)"; READLINE_POINT=${#READLINE_LINE}; }
 bind -x '"\C-t": bash_widget'
-bash_comp() { COMPREPLY=('scoped_hit'); }
+bash_comp() { COMPREPLY=("scoped_hit_$(cjshopt dialect status)"); }
 complete -F bash_comp mycompcmd
 mycompcmd() { printf 'comp:%s\n' "$*"; }
 __BASH_INIT__
@@ -107,7 +109,7 @@ hook add chpwd native_chpwd
     try:
         session.wait_for(PROMPT_INPUT_START, timeout=10)
         if group == "hooks":
-            marker = b"BSHMARK"
+            marker = b"BSHMARK_expanded_bash"
         elif "starship" in tools:
             marker = b"STARMARK"
         elif "oh-my-posh" in tools:
@@ -156,12 +158,21 @@ hook add chpwd native_chpwd
             run(b"cd ..", b"")
             # Scoped posix errexit aborts only the scoped call, not the interactive cjsh session.
             run(b"cjshopt dialect eval posix 'set -e; false; echo nope'; printf 'alive=%s' \"$?\"", b"alive=1")
-            # bind -x widget runs in sticky Bash context.
-            send_keys_and_wait(b"echo \x14\r", b"w_5_ok", "sticky bash bind -x")
-            # complete -F spec runs via Tab in native cjsh session.
-            send_keys_and_wait(b"mycompcmd sc\t\r", b"comp:scoped_hit", "sticky bash complete -F")
+            # Each callback must restore the session before the next command.
+            for _ in range(2):
+                send_keys_and_wait(b"echo \x14\r", b"w_5_ok_bash", "sticky bash bind -x")
+                run(b'printf "after-bind=%s" "$(cjshopt dialect status)"', b"after-bind=cjsh")
+                send_keys_and_wait(b"mycompcmd sc\t\r", b"comp:scoped_hit_bash",
+                                   "sticky bash complete -F")
+                run(b'printf "after-complete=%s" "$(cjshopt dialect status)"', b"after-complete=cjsh")
+            # A scalar write replaces element zero of the Bash prompt array.
+            run(b"""PROMPT_COMMAND='printf "prompt-mode=%s;" "$(cjshopt dialect status)"'""",
+                b"prompt-mode=cjsh;")
+            run(b"""cjshopt dialect eval zsh 'PROMPT_COMMAND[1]="echo zprompt=\\$(cjshopt dialect status)"'""",
+                b"zprompt=zsh")
+            run(b'printf "session=%s" "$(cjshopt dialect status)"', b"session=cjsh")
             # Reassigning PS1 outside a scoped dialect clears its sticky Bash tag.
-            run(b"PS1='NATIVEMARK'", b"", prompt=b"NATIVEMARK")
+            run(b"PS1='${NATIVE_PROMPT_MARK}'", b"", prompt=b"NATIVEMARK")
             run(b'printf "still=%s" "$(cjshopt dialect status)"', b"still=cjsh", prompt=b"NATIVEMARK")
 
         if "zoxide_bash" in tools or "zoxide_posix" in tools:

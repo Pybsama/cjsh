@@ -29,6 +29,7 @@
 #ifndef CJSH_CORE_SRC_VALIDATION_VALIDATION_COMMON_H
 #define CJSH_CORE_SRC_VALIDATION_VALIDATION_COMMON_H
 
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "word_scanner.h"
 
@@ -46,9 +47,9 @@ namespace shell_validation::internal {
 
 using SyntaxError = ShellScriptInterpreter::SyntaxError;
 
-// The quote around one byte of a line, as the lexer reads it. Backquotes are not
-// quotes here: the checks find unclosed backquotes themselves.
+// Callbacks share the line's lexer results. They check unclosed backquotes separately.
 struct QuoteState {
+    const syntax::QuoteMap& quotes;
     bool in_quotes = false;
     char quote_char = '\0';
 };
@@ -92,7 +93,7 @@ template <typename Callback>
 void for_each_effective_char(const std::string& line, bool ignore_single_quotes,
                              bool process_escaped_chars, Callback&& callback,
                              bool ignore_double_quotes = false) {
-    const syntax::QuoteMap quotes(line);
+    const syntax::QuoteMap quotes(line, syntax::current_grammar_rules(), /*keep_tokens=*/false);
     size_t index = 0;
     while (index < line.size()) {
         char c = line[index];

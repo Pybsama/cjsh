@@ -52,8 +52,8 @@ std::vector<Region> scan_here_document(std::string_view body, const GrammarRules
     return Parser::scan_here_document(body, rules);
 }
 
-QuoteMap::QuoteMap(std::string_view text, const GrammarRules& rules)
-    : scan_(scan_words(text, rules)) {
+QuoteMap::QuoteMap(std::string_view text, const GrammarRules& rules, bool keep_tokens)
+    : scan_(Parser::scan(text, rules, keep_tokens)) {
     paint(text);
 }
 

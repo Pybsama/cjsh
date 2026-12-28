@@ -39,6 +39,7 @@
 
 #include "builtin_help.h"
 #include "builtin_option_parser.h"
+#include "interpreter.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -267,6 +268,13 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
 }
 
 std::string format_echo(const std::vector<std::string>& args) {
+    // A name reference for POSIXLY_CORRECT can evaluate an array subscript.
+    auto* interpreter = shell ? shell->get_interpreter() : nullptr;
+    if (args.size() == 2 && (args[1].empty() || args[1].front() != '-') &&
+        args[1].find('\\') == std::string::npos &&
+        (!interpreter || !interpreter->get_variable_manager().has_any_nameref())) {
+        return args[1] + '\n';
+    }
     static const std::string kPosixlyCorrect = "POSIXLY_CORRECT";
     bool append_newline = true;
     bool interpret_escapes = config::is_zsh_mode();

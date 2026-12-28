@@ -2329,13 +2329,15 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
     }
 }
 
-WordScan Parser::scan(std::string_view source, const GrammarRules& rules) {
+WordScan Parser::scan(std::string_view source, const GrammarRules& rules, bool keep_tokens) {
     WordScan result;
-    result.tokens.reserve(std::min<size_t>(source.size() / 4 + 4, 256));
+    if (keep_tokens) {
+        result.tokens.reserve(std::min<size_t>(source.size() / 4 + 4, 256));
+    }
     try {
         Parser parser(source, rules);
         parser.scan_ = &result;
-        parser.scan_tokens(&result.tokens, false);
+        parser.scan_tokens(keep_tokens ? &result.tokens : nullptr, false);
     } catch (const SyntaxError&) {
         result.complete = false;  // For example, the input nests too deeply.
     }

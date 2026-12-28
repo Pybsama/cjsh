@@ -191,6 +191,51 @@ else
     fail_test "inline stage-0 echo pipeline got '$OUT'"
 fi
 
+OUT=$("$CJSH_PATH" --no-config -c '
+    printf plain | /bin/cat
+    echo " $PIPESTATUS"
+    printf "%%\n" | /bin/cat
+    printf "%s\n" formatted | /bin/cat
+    printf() { echo "fn:$1"; }
+    printf override | /bin/cat
+')
+if [ "$OUT" = "plain 0 0
+%
+formatted
+fn:override" ]; then
+    pass_test "printf pipelines preserve status, formatting, escapes, and functions"
+else
+    fail_test "printf pipeline got '$OUT'"
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c '
+    i=0
+    a=(0 1)
+    declare -n POSIXLY_CORRECT="a[i++]"
+    echo text | /bin/cat
+    printf "%s" "$i"
+')
+if [ "$OUT" = "text
+0" ]; then
+    pass_test "an echo pipeline keeps name reference effects in the child"
+else
+    fail_test "an echo pipeline changed the parent variable ($OUT)"
+fi
+
+for name in echo printf; do
+    OUT=$("$CJSH_PATH" --no-config -c "
+        enable -n $name
+        PATH=/dev/null
+        $name text | /bin/cat
+        /bin/echo \"\$PIPESTATUS\"
+    " 2>/dev/null)
+    if [ "$OUT" = "127 0" ]; then
+        pass_test "a pipeline respects disabled $name"
+    else
+        fail_test "a pipeline ran disabled $name ($OUT)"
+    fi
+done
+
 OUT=$("$CJSH_PATH" -c '
     set -u
     echo ok | /bin/echo "$UNSET_STAGE_VAR" 2>/dev/null

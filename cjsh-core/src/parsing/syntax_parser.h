@@ -199,7 +199,8 @@ class Parser {
     // Read the source as tokens with a tolerant lexer. Unclosed quotes and
     // substitutions end at the end of the source. The dialect rules decide how
     // the lexer reads an extension, and give no error. Do not throw.
-    static WordScan scan(std::string_view source, const GrammarRules& rules);
+    static WordScan scan(std::string_view source, const GrammarRules& rules,
+                         bool keep_tokens = true);
 
     // Read an unquoted here-document body with the tolerant lexer. Return the regions of
     // its expansions, with offsets of the body.

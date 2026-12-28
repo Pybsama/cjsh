@@ -162,7 +162,7 @@ void exported_function_manager_clear(const std::string& name) {
     auto& funcs = exported_functions_set();
     if (!funcs.empty() && funcs.erase(name) > 0) {
         const std::string env_name = exported_function_env_name(name);
-        (void)unsetenv(env_name.c_str());
+        (void)cjsh_env::unset_process_env(env_name);
     }
 }
 

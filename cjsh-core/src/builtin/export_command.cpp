@@ -412,7 +412,7 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
         const bool had_env =
             env_vars.erase(base_name) > 0 || std::getenv(base_name.c_str()) != nullptr;
 
-        if (unsetenv(base_name.c_str()) != 0) {
+        if (cjsh_env::unset_process_env(base_name) != 0) {
             print_error({ErrorType::RUNTIME_ERROR,
                          "unset",
                          std::string("error unsetting ") + base_name + ": " + strerror(errno),

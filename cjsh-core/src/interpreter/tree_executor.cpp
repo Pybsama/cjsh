@@ -849,14 +849,20 @@ bool is_dynamic_parameter(std::string_view name);
 
 }  // namespace
 
-int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::string_view source,
-                                              size_t begin, size_t line, bool source_command) {
-    if (config::is_posix_mode() && !skip_validation_mode) {
+int ShellScriptInterpreter::execute_tree_list(
+    const syntax::List& list, std::string_view source, size_t begin, size_t line,
+    bool source_command, std::optional<config::ShellDialect>* checked_dialect) {
+    const auto dialect = config::shell_dialect();
+    if (config::uses_posix_grammar(dialect) && !skip_validation_mode &&
+        (!checked_dialect || *checked_dialect != dialect)) {
         if (const auto issue = posix_tree_issue(list, source, false)) {
             print_error(
                 {ErrorType::SYNTAX_ERROR, "", "[" + issue->code + "] " + issue->message, {}});
             return stop_input(block_depth() == 1 ? cjsh_env::script_error_exit(2)
                                                  : cjsh_env::posix_error_exit(2));
+        }
+        if (checked_dialect) {
+            *checked_dialect = dialect;
         }
     }
     // The line of the source offset counted, for error line numbers.
@@ -912,7 +918,10 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 }
             }
             const auto& pipeline = and_or.pipelines[i];
-            if (config::is_posix_mode() && !skip_validation_mode) {
+            // Only POSIX adds runtime checks. An earlier command can change the dialect.
+            const auto current_dialect = config::shell_dialect();
+            if (config::uses_posix_grammar(current_dialect) && !skip_validation_mode &&
+                (current_dialect != dialect || current_dialect != config::ShellDialect::Dash)) {
                 if (const auto issue =
                         posix_pipeline_issue(pipeline, source, true, source_command)) {
                     print_error({ErrorType::SYNTAX_ERROR,
@@ -1206,7 +1215,13 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                                 const syntax::WordPart* arith = nullptr;
                                                 std::string_view text;
                                                 long long num = 0;
-                                                bool has_num = false;
+
+                                                bool set_text(std::string_view value,
+                                                              bool numeric) {
+                                                    text = value;
+                                                    return !numeric ||
+                                                           parse_fast_signed_decimal(value, num);
+                                                }
                                             };
                                             const auto prepare_operand =
                                                 [&](const syntax::Word& w,
@@ -1223,21 +1238,14 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                                     const std::string_view raw = source.substr(
                                                         part.span.begin,
                                                         part.span.end - part.span.begin);
-                                                    if ((!raw.empty() && raw[0] == '~') ||
-                                                        syntax::may_have_zsh_pattern(raw) ||
-                                                        raw.find_first_of("{}*?[]") !=
-                                                            std::string_view::npos) {
+                                                    if (!is_numeric_op &&
+                                                        ((!raw.empty() && raw[0] == '~') ||
+                                                         syntax::may_have_zsh_pattern(raw) ||
+                                                         raw.find_first_of("{}*?[]") !=
+                                                             std::string_view::npos)) {
                                                         return false;
                                                     }
-                                                    if (is_numeric_op) {
-                                                        if (!parse_fast_signed_decimal(raw,
-                                                                                       out.num)) {
-                                                            return false;
-                                                        }
-                                                        out.has_num = true;
-                                                    }
-                                                    out.text = raw;
-                                                    return true;
+                                                    return out.set_text(raw, is_numeric_op);
                                                 }
                                                 if (part.kind == syntax::WordPartKind::Arithmetic) {
                                                     if (!default_ifs || !is_numeric_op) {
@@ -1264,13 +1272,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                                         return false;
                                                     }
                                                     const std::string_view val = *lookup.value;
-                                                    if (is_numeric_op) {
-                                                        if (!parse_fast_signed_decimal(val,
-                                                                                       out.num)) {
-                                                            return false;
-                                                        }
-                                                        out.has_num = true;
-                                                    } else {
+                                                    if (!is_numeric_op) {
                                                         for (const char ch : val) {
                                                             if (ch == ' ' || ch == '\t' ||
                                                                 ch == '\n' ||
@@ -1281,8 +1283,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                                             }
                                                         }
                                                     }
-                                                    out.text = val;
-                                                    return true;
+                                                    return out.set_text(val, is_numeric_op);
                                                 }
                                                 if (part.kind ==
                                                     syntax::WordPartKind::DoubleQuoted) {
@@ -1292,19 +1293,12 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                                             source.substr(part.span.begin + 1,
                                                                           part.span.end -
                                                                               part.span.begin - 2);
-                                                        if (inner.find('\\') !=
-                                                            std::string_view::npos) {
+                                                        if (!is_numeric_op &&
+                                                            inner.find('\\') !=
+                                                                std::string_view::npos) {
                                                             return false;
                                                         }
-                                                        if (is_numeric_op) {
-                                                            if (!parse_fast_signed_decimal(
-                                                                    inner, out.num)) {
-                                                                return false;
-                                                            }
-                                                            out.has_num = true;
-                                                        }
-                                                        out.text = inner;
-                                                        return true;
+                                                        return out.set_text(inner, is_numeric_op);
                                                     }
                                                     if (inner_parts.size() == 1 &&
                                                         inner_parts[0].span.begin ==
@@ -1333,16 +1327,8 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                                             out.text = {};
                                                             return true;
                                                         }
-                                                        const std::string_view val = *lookup.value;
-                                                        if (is_numeric_op) {
-                                                            if (!parse_fast_signed_decimal(
-                                                                    val, out.num)) {
-                                                                return false;
-                                                            }
-                                                            out.has_num = true;
-                                                        }
-                                                        out.text = val;
-                                                        return true;
+                                                        return out.set_text(*lookup.value,
+                                                                            is_numeric_op);
                                                     }
                                                 }
                                                 return false;
@@ -1350,23 +1336,28 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
 
                                             FastOperand lhs;
                                             FastOperand rhs;
-                                            const bool ready =
-                                                is_binary ? (prepare_operand(stage.words[1], lhs) &&
-                                                             prepare_operand(stage.words[3], rhs))
-                                                          : prepare_operand(stage.words[2], lhs);
+                                            bool ready = prepare_operand(
+                                                stage.words[is_binary ? 1 : 2], lhs);
+                                            if (ready && is_binary) {
+                                                // The left operand can change the right one.
+                                                const auto& right = stage.words[3];
+                                                ready = (!lhs.arith ||
+                                                         (right.parts.size() == 1 &&
+                                                          right.parts.front().kind ==
+                                                              syntax::WordPartKind::Literal)) &&
+                                                        prepare_operand(right, rhs);
+                                            }
                                             if (ready) {
                                                 bool eval_ok = true;
                                                 if (lhs.arith != nullptr) {
                                                     eval_ok = evaluate_arithmetic_part(
                                                                   *lhs.arith, source, lhs.num) &&
                                                               !parameter_expansion_failed();
-                                                    lhs.has_num = eval_ok;
                                                 }
                                                 if (eval_ok && is_binary && rhs.arith != nullptr) {
                                                     eval_ok = evaluate_arithmetic_part(
                                                                   *rhs.arith, source, rhs.num) &&
                                                               !parameter_expansion_failed();
-                                                    rhs.has_num = eval_ok;
                                                 }
                                                 if (!eval_ok) {
                                                     status = 1;
@@ -2991,11 +2982,11 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
     const auto run = [&](const syntax::List& list) {
         return execute_tree_list(list, source, command.span.begin, line);
     };
-    // Each iteration starts at the same source line.
+    // Each iteration uses the same list and source. Keep the syntax check local to this loop.
     const auto prepare_loop_list = [&](const syntax::List& list) {
         const size_t first_line = line + count_lines(source, command.span.begin, list.span.begin);
-        return [&, first_line] {
-            return execute_tree_list(list, source, list.span.begin, first_line);
+        return [&, first_line, checked = std::optional<config::ShellDialect>{}]() mutable {
+            return execute_tree_list(list, source, list.span.begin, first_line, false, &checked);
         };
     };
     // Set BASH_COMMAND and run the DEBUG trap for the head of a loop or a case command.
@@ -3069,25 +3060,27 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             const auto pending = std::exchange(control_flow, {});
             const auto save_flag = [&](const std::string& name, bool value) {
-                std::optional<std::string> saved;
+                std::optional<VariableManager::TempScalarSnapshot> saved;
                 if (variable_manager.variable_is_set(name)) {
-                    saved = variable_manager.get_variable_value(name);
-                    variable_manager.assign_variable(name, value ? "1" : "0");
+                    // Zsh sets the flag internally, even for readonly or exported parameters.
+                    saved = variable_manager.bind_temporary_scalar(name, value ? "1" : "0", false);
                 }
                 return saved;
             };
             const auto saved_error = save_flag("TRY_BLOCK_ERROR", error);
-            const auto saved_interrupt = save_flag("TRY_BLOCK_INTERRUPT", status == 128 + SIGINT);
+            const auto saved_interrupt = save_flag(
+                "TRY_BLOCK_INTERRUPT",
+                shell_script_interpreter::detail::is_terminating_signal_exit_code(status));
             (void)set_last_status(status);
             (void)run(command.lists.back());
             const bool unhandled =
                 error &&
                 (!saved_error || variable_manager.get_variable_value("TRY_BLOCK_ERROR") != "0");
-            if (saved_error) {
-                variable_manager.assign_variable("TRY_BLOCK_ERROR", *saved_error);
+            if (saved_error && variable_manager.variable_is_set(saved_error->name)) {
+                variable_manager.restore_temporary_scalar(*saved_error);
             }
-            if (saved_interrupt) {
-                variable_manager.assign_variable("TRY_BLOCK_INTERRUPT", *saved_interrupt);
+            if (saved_interrupt && variable_manager.variable_is_set(saved_interrupt->name)) {
+                variable_manager.restore_temporary_scalar(*saved_interrupt);
             }
             if (pending.pending()) {
                 control_flow = pending;
@@ -3119,8 +3112,8 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         case syntax::CommandKind::While:
         case syntax::CommandKind::Until: {
             LoopScope loop_scope(*this);
-            const auto run_condition = prepare_loop_list(command.lists[0]);
-            const auto run_body = prepare_loop_list(command.lists[1]);
+            auto run_condition = prepare_loop_list(command.lists[0]);
+            auto run_body = prepare_loop_list(command.lists[1]);
             int status = 0;
             for (;;) {
                 if (auto signal =
@@ -3159,7 +3152,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             const auto count = evaluate_arithmetic_expression(expression);
             LoopScope loop_scope(*this);
-            const auto run_body = prepare_loop_list(command.lists.front());
+            auto run_body = prepare_loop_list(command.lists.front());
             int status = 0;
             for (long long i = 0; i < count; ++i) {
                 if (auto signal =
@@ -3188,7 +3181,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 return 1;
             }
             LoopScope loop_scope(*this);
-            const auto run_body = prepare_loop_list(command.lists.front());
+            auto run_body = prepare_loop_list(command.lists.front());
             int status = 0;
             bool show_menu = true;
             if (!is_for && !announce_head()) {
@@ -3472,7 +3465,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             if (!evaluate(parts[0], value)) {
                 return 1;
             }
-            const auto run_body = prepare_loop_list(command.lists.front());
+            auto run_body = prepare_loop_list(command.lists.front());
             int status = 0;
             for (;;) {
                 if (auto signal =

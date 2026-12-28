@@ -42,6 +42,7 @@
 #include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "variable_manager.h"
 
 namespace config {
 namespace detail {
@@ -55,16 +56,9 @@ namespace {
 std::atomic<ShellDialect> pre_posix_dialect{ShellDialect::Cjsh};
 std::array<bool, 6> saved_native_settings{};
 bool saved_extglob = false;
-std::optional<std::string> saved_posixly_correct;
-std::optional<std::string> saved_posixly_correct_variable;
 
-struct SavedPipestatus {
-    bool active = false;
-    bool had_scalar = false;
-    std::string scalar;
-    bool had_array = false;
-    std::vector<std::string> array_values;
-};
+using SavedBinding = std::shared_ptr<VariableManager::DialectBinding>;
+SavedBinding saved_posixly_correct;
 
 struct DialectFrame {
     ShellDialect previous_dialect = ShellDialect::Cjsh;
@@ -72,13 +66,10 @@ struct DialectFrame {
     std::array<bool, 6> previous_posix_settings{};
     std::array<bool, 6> previous_saved_native_settings{};
     bool previous_saved_extglob = false;
-    std::optional<std::string> previous_saved_posixly_correct;
-    std::optional<std::string> previous_saved_posixly_correct_var;
+    SavedBinding previous_saved_posixly_correct;
     std::optional<Shell::OptionSnapshot> previous_options;
-    bool saved_posixly_correct_state = false;
-    std::optional<std::string> previous_posixly_correct_env;
-    std::optional<std::string> previous_posixly_correct_var;
-    SavedPipestatus saved_pipestatus;
+    SavedBinding previous_posixly_correct;
+    std::optional<VariableManager::DialectBinding> saved_pipestatus;
     StickyDialectPtr sticky_context;
     bool stamps_definitions = false;
     bool is_session_restore = false;
@@ -116,39 +107,32 @@ void enforce_mode_invariants() {
     }
 }
 
-SavedPipestatus capture_user_pipestatus() {
-    SavedPipestatus saved;
-    if (!shell || !shell->get_interpreter()) {
-        return saved;
+void transition_variables(ShellDialect previous, ShellDialect target, DialectFrame* frame) {
+    if (frame && !supplies_pipestatus(frame->previous_dialect) && supplies_pipestatus(target) &&
+        !frame->saved_pipestatus) {
+        VariableManager::swap_dialect_binding("PIPESTATUS", frame->saved_pipestatus.emplace());
     }
-    auto& vm = shell->get_interpreter()->get_variable_manager();
-    saved.active = true;
-    if (vm.is_global_indexed_array("PIPESTATUS")) {
-        saved.had_array = true;
-        for (const auto& [idx, val] : vm.get_array_entries("PIPESTATUS")) {
-            (void)idx;
-            saved.array_values.push_back(val);
-        }
-    } else if (cjsh_env::shell_variable_is_set("PIPESTATUS")) {
-        saved.had_scalar = true;
-        saved.scalar = cjsh_env::get_shell_variable_value("PIPESTATUS");
-    }
-    return saved;
-}
-
-void restore_user_pipestatus(const SavedPipestatus& saved) {
-    if (!saved.active || !shell || !shell->get_interpreter()) {
+    if ((previous == ShellDialect::Posix) == (target == ShellDialect::Posix)) {
         return;
     }
-    auto& vm = shell->get_interpreter()->get_variable_manager();
-    if (saved.had_array) {
-        (void)vm.set_indexed_array_elements("PIPESTATUS", saved.array_values, true);
-    } else if (saved.had_scalar) {
-        vm.set_pipeline_status_array({});
-        (void)cjsh_env::set_shell_variable_value("PIPESTATUS", saved.scalar);
-    } else {
-        vm.set_pipeline_status_array({});
+    auto state = std::make_shared<VariableManager::DialectBinding>();
+    if (target == ShellDialect::Posix) {
+        state->scalar = "1";
+        if (std::getenv("POSIXLY_CORRECT") || cjsh_env::is_marked_exported("POSIXLY_CORRECT") ||
+            (shell && shell->get_shell_option(ShellOption::Allexport))) {
+            state->exported = true;
+            state->process_value = "1";
+        }
+    } else if (saved_posixly_correct) {
+        *state = *saved_posixly_correct;
     }
+    VariableManager::swap_dialect_binding("POSIXLY_CORRECT", *state);
+    // A script can cross the POSIX boundary several times inside one scope.
+    if (frame && !frame->previous_posixly_correct) {
+        frame->previous_posixly_correct = state;
+        frame->previous_saved_posixly_correct = saved_posixly_correct;
+    }
+    saved_posixly_correct = target == ShellDialect::Posix ? std::move(state) : nullptr;
 }
 
 void sync_pipestatus_for_transition(ShellDialect previous, ShellDialect next) {
@@ -273,20 +257,6 @@ void set_shell_dialect(ShellDialect dialect) {
         // Keep security, minimal-mode, and non-interactive invariants intact after leaving POSIX.
         enforce_mode_invariants();
     }
-    if (previous == ShellDialect::Posix) {
-        // Startup imports POSIXLY_CORRECT into the shell's variable table. Keep
-        // that table in sync when a running shell leaves the dialect, too.
-        (void)cjsh_env::unset_shell_variable_value("POSIXLY_CORRECT");
-        if (saved_posixly_correct_variable) {
-            (void)cjsh_env::set_shell_variable_value("POSIXLY_CORRECT",
-                                                     *saved_posixly_correct_variable);
-        }
-        if (saved_posixly_correct) {
-            (void)cjsh_env::set_process_env("POSIXLY_CORRECT", saved_posixly_correct->c_str(), 1);
-        } else {
-            (void)unsetenv("POSIXLY_CORRECT");
-        }
-    }
     if (dialect == ShellDialect::Ksh93 || dialect == ShellDialect::Zsh) {
         saved_extglob = extglob_enabled;
         extglob_enabled = dialect == ShellDialect::Ksh93 ||
@@ -297,18 +267,7 @@ void set_shell_dialect(ShellDialect dialect) {
             *settings[i] = false;
         }
     }
-    if (dialect == ShellDialect::Posix) {
-        const char* value = std::getenv("POSIXLY_CORRECT");
-        saved_posixly_correct = value ? std::optional<std::string>(value) : std::nullopt;
-        saved_posixly_correct_variable =
-            cjsh_env::shell_variable_is_set("POSIXLY_CORRECT")
-                ? std::optional<std::string>(cjsh_env::get_shell_variable_value("POSIXLY_CORRECT"))
-                : std::nullopt;
-        if (saved_posixly_correct) {
-            (void)cjsh_env::set_process_env("POSIXLY_CORRECT", "1", 1);
-        }
-        (void)cjsh_env::set_shell_variable_value("POSIXLY_CORRECT", "1");
-    }
+    transition_variables(previous, dialect, scoped ? &dialect_stack().back() : nullptr);
     detail::current_dialect.store(dialect, std::memory_order_relaxed);
     if (!scoped) {
         detail::session_dialect.store(dialect, std::memory_order_relaxed);
@@ -331,8 +290,6 @@ void push_scoped_frame(ShellDialect target, StickyDialectPtr sticky, bool stamp_
     }
     frame.previous_saved_native_settings = saved_native_settings;
     frame.previous_saved_extglob = saved_extglob;
-    frame.previous_saved_posixly_correct = saved_posixly_correct;
-    frame.previous_saved_posixly_correct_var = saved_posixly_correct_variable;
     if (shell != nullptr) {
         frame.previous_options = shell->capture_option_snapshot();
     }
@@ -340,38 +297,7 @@ void push_scoped_frame(ShellDialect target, StickyDialectPtr sticky, bool stamp_
     frame.stamps_definitions = stamp_definitions;
     frame.is_session_restore = restore_session;
 
-    if (!supplies_pipestatus(frame.previous_dialect) && supplies_pipestatus(target)) {
-        frame.saved_pipestatus = capture_user_pipestatus();
-    }
-
-    if ((frame.previous_dialect == ShellDialect::Posix) != (target == ShellDialect::Posix)) {
-        frame.saved_posixly_correct_state = true;
-        const char* env_val = std::getenv("POSIXLY_CORRECT");
-        frame.previous_posixly_correct_env =
-            env_val ? std::optional<std::string>(env_val) : std::nullopt;
-        frame.previous_posixly_correct_var =
-            cjsh_env::shell_variable_is_set("POSIXLY_CORRECT")
-                ? std::optional<std::string>(cjsh_env::get_shell_variable_value("POSIXLY_CORRECT"))
-                : std::nullopt;
-        if (target == ShellDialect::Posix) {
-            if (frame.previous_posixly_correct_env) {
-                (void)cjsh_env::set_process_env("POSIXLY_CORRECT", "1", 1);
-            }
-            (void)cjsh_env::set_shell_variable_value("POSIXLY_CORRECT", "1");
-        } else {
-            (void)cjsh_env::unset_shell_variable_value("POSIXLY_CORRECT");
-            if (saved_posixly_correct_variable) {
-                (void)cjsh_env::set_shell_variable_value("POSIXLY_CORRECT",
-                                                         *saved_posixly_correct_variable);
-            }
-            if (saved_posixly_correct) {
-                (void)cjsh_env::set_process_env("POSIXLY_CORRECT", saved_posixly_correct->c_str(),
-                                                1);
-            } else {
-                (void)unsetenv("POSIXLY_CORRECT");
-            }
-        }
-    }
+    transition_variables(frame.previous_dialect, target, &frame);
 
     auto& stack = dialect_stack();
     stack.push_back(std::move(frame));
@@ -465,7 +391,7 @@ ScopedDialect::~ScopedDialect() {
             shell->collect_scoped_option_overrides(target_dialect_);
     }
 
-    const DialectFrame frame = std::move(stack.back());
+    DialectFrame frame = std::move(stack.back());
     stack.pop_back();
 
     const ShellDialect leaving = shell_dialect();
@@ -479,27 +405,17 @@ ScopedDialect::~ScopedDialect() {
     if (!uses_posix_grammar(frame.previous_dialect)) {
         enforce_mode_invariants();
     }
-    if (frame.saved_posixly_correct_state || leaving == ShellDialect::Posix) {
-        (void)cjsh_env::unset_shell_variable_value("POSIXLY_CORRECT");
-        if (frame.previous_posixly_correct_var) {
-            (void)cjsh_env::set_shell_variable_value("POSIXLY_CORRECT",
-                                                     *frame.previous_posixly_correct_var);
-        }
-        if (frame.previous_posixly_correct_env) {
-            (void)cjsh_env::set_process_env("POSIXLY_CORRECT",
-                                            frame.previous_posixly_correct_env->c_str(), 1);
-        } else {
-            (void)unsetenv("POSIXLY_CORRECT");
-        }
+    if (frame.previous_posixly_correct) {
+        VariableManager::swap_dialect_binding("POSIXLY_CORRECT", *frame.previous_posixly_correct,
+                                              true);
+        saved_posixly_correct = std::move(frame.previous_saved_posixly_correct);
     }
     pre_posix_dialect.store(frame.previous_pre_posix, std::memory_order_relaxed);
     saved_native_settings = frame.previous_saved_native_settings;
     saved_extglob = frame.previous_saved_extglob;
-    saved_posixly_correct = frame.previous_saved_posixly_correct;
-    saved_posixly_correct_variable = frame.previous_saved_posixly_correct_var;
     detail::current_dialect.store(frame.previous_dialect, std::memory_order_relaxed);
-    if (frame.saved_pipestatus.active) {
-        restore_user_pipestatus(frame.saved_pipestatus);
+    if (frame.saved_pipestatus) {
+        VariableManager::swap_dialect_binding("PIPESTATUS", *frame.saved_pipestatus, true);
     } else {
         sync_pipestatus_for_transition(leaving, frame.previous_dialect);
     }

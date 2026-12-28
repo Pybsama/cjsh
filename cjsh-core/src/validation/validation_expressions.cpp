@@ -32,11 +32,9 @@
 #include "parser_utils.h"
 #include "shell_dialect.h"
 #include "validation_common.h"
-#include "word_scanner.h"
 
 #include <cctype>
 #include <cstddef>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -124,10 +122,7 @@ ShellScriptInterpreter::validate_arithmetic_expressions(const std::vector<std::s
 
 std::vector<ShellScriptInterpreter::SyntaxError>
 ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::string>& lines) {
-    // One scan for each line. The callback sees the bytes of one line in order.
-    const std::string* scanned_line = nullptr;
-    std::optional<syntax::QuoteMap> quotes;
-    return validate_char_iteration_ignore_single_quotes(lines, [&](CharIterationContext& ctx) {
+    return validate_char_iteration_ignore_single_quotes(lines, [](CharIterationContext& ctx) {
         const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
 
         if (config::is_posix_mode() && !config::is_dash_mode() && c == '$' && i + 1 < line.size() &&
@@ -147,11 +142,7 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
         // The lexer decides where a substitution starts: not after a backslash or in a comment.
         const bool dollar = c == '$' && i + 1 < line.length() && line[i + 1] == '(';
         if (dollar || (c == '`' && !state.in_quotes)) {
-            if (scanned_line != &line) {
-                quotes.emplace(line);
-                scanned_line = &line;
-            }
-            if (const auto substitution = find_substitution_for_validation(*quotes, i)) {
+            if (const auto substitution = find_substitution_for_validation(state.quotes, i)) {
                 if (!substitution->closed) {
                     line_errors.push_back(
                         dollar ? SyntaxError({display_line, i, line.length()}, ErrorSeverity::ERROR,
@@ -273,10 +264,7 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
 
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_array_syntax(
     const std::vector<std::string>& lines) {
-    // One scan for each line. The callback sees the bytes of one line in order.
-    const std::string* scanned_line = nullptr;
-    std::optional<syntax::QuoteMap> quotes;
-    return validate_default_char_iteration_with_context(lines, [&](CharIterationContext& ctx) {
+    return validate_default_char_iteration_with_context(lines, [](CharIterationContext& ctx) {
         const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
 
         if (!state.in_quotes && c == '(' && i > 0) {
@@ -297,20 +285,15 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 
                 size_t paren_count = 1;
                 size_t j = i + 1;
-                if (scanned_line != &line) {
-                    quotes.emplace(line);
-                    scanned_line = &line;
-                }
-
                 while (j < line.length() && paren_count > 0) {
                     char inner_char = line[j];
 
-                    if (!is_effective_char(*quotes, line, j, false)) {
+                    if (!is_effective_char(state.quotes, line, j, false)) {
                         ++j;
                         continue;
                     }
 
-                    if (!quote_state_at(*quotes, j).in_quotes) {
+                    if (!quote_state_at(state.quotes, j).in_quotes) {
                         if (inner_char == '(') {
                             paren_count++;
                         } else if (inner_char == ')') {

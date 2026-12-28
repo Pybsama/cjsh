@@ -100,6 +100,14 @@ case "$out" in
     *) fail_test "a builtin reports a write error on a closed standard output (got '$out')" ;;
 esac
 
+out=$(run_cjsh -c 'f() { cd ./missing; :; }; f 2>&-; echo rc=$?; echo after >&2' 2>&1)
+if [ "$out" = "rc=1
+after" ]; then
+    pass_test "a function reports a failed stderr write and restores stderr"
+else
+    fail_test "expected a failed stderr write and recovery (got '$out')"
+fi
+
 run_cjsh -c 'umask' >&- 2>/dev/null
 status=$?
 if [ "$status" -eq 1 ]; then

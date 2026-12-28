@@ -53,6 +53,18 @@ repository root after configuring and building a preset. See
 | `coverage.py` | Line coverage and function timing checks for the `coverage` preset |
 | `test_history_expansion.cpp` | Focused history-expansion tests |
 
+### Check scoped dialects
+
+Run the dialect suites after a change to script evaluation or callbacks.
+
+```sh
+ctest --preset release -j 2 -R '^(shell_dialect_tests|scoped_dialect\..*)$' --output-on-failure
+```
+
+- `scoped_dialect.core` tests all pairs of session and script dialects. It checks the caller's state after each scope ends.
+- `scoped_dialect.hooks` checks prompts, bindings, completions, and directory hooks in a terminal.
+- The other `scoped_dialect` suites use external tools. CTest skips a suite if its tools are missing.
+
 ### Compare shell performance
 
 Run the manual timing scripts on an idle machine.

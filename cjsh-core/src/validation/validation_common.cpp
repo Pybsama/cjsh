@@ -66,11 +66,11 @@ QuoteState quote_state_at(const syntax::QuoteMap& quotes, size_t i) {
     switch (quotes.quote(i)) {
         case syntax::Quote::Single:
         case syntax::Quote::DollarSingle:
-            return {true, '\''};
+            return {quotes, true, '\''};
         case syntax::Quote::Double:
-            return {true, '"'};
+            return {quotes, true, '"'};
         default:
-            return {};
+            return {quotes};
     }
 }
 

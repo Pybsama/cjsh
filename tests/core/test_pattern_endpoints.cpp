@@ -120,6 +120,12 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, test_support::Counts& co
         {u8"é", u8"[!é]", false},
         {u8"é", u8"[!e]", true},
         {u8"éa", u8"é*", true},
+        {u8"αβγ", u8"α*γ", true},
+        {u8"αβγ", u8"αβ*βγ", false},
+        {u8"éø", u8"é*ø", true},
+        {u8"aé", "a*\xA9", false},
+        {"a*bb", "a\\**b", true},
+        {"a?b", "a*\\?b", true},
         {u8"μ", "@(?)", true},
         {u8"μ", "!(?)", false},
         {u8"μμ", "+(?)", true},
@@ -248,6 +254,11 @@ int run_test(test_support::Counts& counts) {
     const std::string long_a(2000, 'a');
     counts.check(test_support::expect(!matcher.matches_pattern(long_a, "*a*a*a*a*a*b"),
                                       "multi-wildcard mismatch finishes without backtracking"));
+
+    const std::string tail(1000, 'a');
+    counts.check(matcher.matches_pattern(long_a, "a*" + tail));
+    counts.check(!matcher.matches_pattern(long_a, "a*" + tail + "b"));
+    counts.check(!matcher.matches_pattern(long_a, "a*" + long_a));
 
     // Compare every starting position against exhaustive full-pattern matching.
     // The reference exercises the existing general matcher, not the endpoint DP.

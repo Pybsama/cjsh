@@ -124,6 +124,7 @@ class VariableManager {
         size_t local_frame = static_cast<size_t>(-1);
         bool had_value = false;
         std::string old_value;
+        bool mirror_export = true;
         bool had_process_env = false;
         std::string old_process_env;
     };
@@ -137,10 +138,26 @@ class VariableManager {
     // Take the hiding bindings out, so that a command can see its prefix assignment.
     std::vector<HidingBinding> take_hiding_bindings(const std::string& name);
     void restore_hiding_bindings(const std::string& name, std::vector<HidingBinding> bindings);
-    TempScalarSnapshot bind_temporary_scalar(const std::string& name, const std::string& value);
+    TempScalarSnapshot bind_temporary_scalar(const std::string& name, const std::string& value,
+                                             bool mirror_export = true);
     void restore_temporary_scalar(const TempScalarSnapshot& snapshot);
     void set_environment_variable(const std::string& name, const std::string& value);
     void set_pipeline_status_array(const std::vector<int>& statuses);
+    struct DialectBinding {
+        std::optional<std::string> scalar;
+        std::optional<IndexedArray> indexed;
+        std::optional<AssociativeArray> associative;
+        std::optional<std::string> nameref;
+        std::optional<std::uint16_t> attributes;
+        std::optional<FloatState> precision;
+        bool declared_unset = false;
+        bool declared_readonly = false;
+        bool from_executor = true;
+        bool exported = false;
+        std::optional<std::string> process_value;
+    };
+    static void swap_dialect_binding(const std::string& name, DialectBinding& binding,
+                                     bool restore_caller = false);
     bool pipestatus_from_executor() const {
         return pipestatus_from_executor_;
     }
@@ -189,6 +206,7 @@ class VariableManager {
     bool is_associative_array(const std::string& name) const;
     const AssociativeArray* get_associative_array(const std::string& name) const;
     bool has_any_nameref() const;
+    static std::optional<long long> parse_decimal_index(std::string_view text);
     std::string quote_associative_subscript(std::string reference) const;
     std::vector<std::pair<std::string, std::string>> get_array_entries(
         const std::string& name) const;
@@ -384,7 +402,7 @@ class VariableManager {
     void save_local_getopts_pos(const std::string& name);
     void mark_local_as_exported(const std::string& name, size_t frame);
     bool is_exported_local(const std::string& name, size_t frame) const;
-    void hide_exported_array(const std::string& name, size_t frame) const;
+    void record_array_write(const std::string& name, size_t frame);
     void unexport_local(const std::string& name, size_t frame);
     void remove_global_scalar_binding(const std::string& name);
     // An array keeps the export mark of the scalar that it replaces.

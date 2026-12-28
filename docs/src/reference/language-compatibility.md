@@ -497,6 +497,9 @@ A backslash at the end of the input is a literal backslash, as in Bash and dash.
 
 In both dialects, a pipeline stage that runs `exit N` supplies status N to the pipeline.
 For example, `true | exit 7` returns 7 and the surrounding shell can continue.
+In native mode, `enable -n` also disables a builtin in the first stage of a pipeline.
+When `echo` reads a name reference in that stage, subscript assignments stay in the child.
+
 In POSIX mode, `case` expands a leading unquoted tilde in the subject and each tested pattern.
 Pattern characters from the home directory match literally.
 In non-POSIX modes, `~+` and `~-` give `PWD` and `OLDPWD`. `~N`, `~+N`, and `~-N` give an entry of the directory stack.
@@ -548,6 +551,9 @@ Use `cjshopt dialect status` to print the active dialect name.
 Use `cjshopt dialect NAME` to change the session dialect for subsequent commands. The switch preserves explicit options and reads no startup files.
 Subshells and command substitutions inherit the mode. Their changes stay local.
 
+All dialects initialize shell defaults such as `PWD`, `SHLVL`, and `IFS` even when the user ID has no account entry.
+In POSIX mode, cjsh also sets `POSIXLY_CORRECT` to `1`.
+
 ### Scoped and sticky dialects
 
 You can evaluate or source a script in another dialect without changing the session dialect.
@@ -571,12 +577,17 @@ Other dialects reject `--dialect` on `eval` and `source` to preserve strict opti
 
 Functions, traps, `bind -x` commands, `complete` specifications, and string hooks created inside a scoped dialect keep that sticky dialect.
 Prompt variables (`PS0`, `PS1`, `PS2`, `RPROMPT`, `RPS1`, `PROMPT`, `PROMPT2`, and `PROMPT_COMMAND`) assigned there also keep that sticky dialect.
+The last assignment sets the dialect for the whole prompt variable, even when it changes only one array element.
 When the outer session invokes one later, cjsh enters its sticky dialect and restores the outer session on return.
 
 - Explicit script-behavior option changes (such as `shopt -s extglob`) made at top level of a scoped `eval` or `source` apply only to that script's functions and callbacks. They do not change the outer session or other scripts.
 - Session interactive options (`vi`, `emacs`, `monitor`, `history`, `hashall`, `noexec`, and `ignoreeof`) stay shared across dialects.
 - Inside a sticky `bash` function called from native `cjsh`, `PIPESTATUS` exposes the last pipeline statuses as an indexed array, and `RANDOM`, `COMP_WORDBREAKS`, and `BASH_VERSINFO` follow Bash rules.
+- After a scope enters or leaves POSIX mode, cjsh restores the caller's `POSIXLY_CORRECT` on return.
+- In `dash`, `ksh93`, and `zsh`, a script can use `PIPESTATUS` as an ordinary variable. A scoped call that uses it for pipeline results restores the caller's variable.
+- When cjsh restores either variable, it preserves array keys, name references, numeric attributes, export settings, and readonly declarations.
 - Unstamped native hooks such as `chpwd` run in the session dialect even when a sticky `posix` or `bash` function calls `cd`.
+- A sticky Zsh function calls `chpwd` after a successful `cd` in any session. Use `cd -q` to skip it.
 - Assign a prompt variable outside a scoped dialect (for example, `PS1='\S \p \g'`) to clear its sticky dialect tag.
 - Use `cjshopt dialect functions` to list functions that carry a sticky dialect.
 
@@ -657,6 +668,9 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `local -a` to declare a local array. Use `typeset -ga` to declare a global array from a function.
 - Use `{ ... } always { ... }` to run cleanup after a group, including after `return` or `break`.
   The first group sets the status. In the cleanup group, assign zero to `TRY_BLOCK_ERROR` to handle an expansion error.
+  In Zsh mode, `TRY_BLOCK_ERROR` and `TRY_BLOCK_INTERRUPT` default to `-1` outside cleanup, including in scoped scripts.
+  Each cleanup group temporarily sets its own flags. An explicit `unset` removes the selected flag.
+  A command can return status 130 without interrupting the shell. In that case, `TRY_BLOCK_INTERRUPT` stays zero during cleanup.
 - A successful `cd` calls the `chpwd` function if it exists. Use `cd -q` to skip directory hooks.
 - Array indexes start at one. Use `$a[1]` for the first element, `$a[-1]` for the last, and `$#a` for the element count.
 - Use `$a[2,4]` to select elements two through four. For a scalar, an index selects a character.

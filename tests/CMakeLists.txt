@@ -368,6 +368,9 @@ if(Python3_Interpreter_FOUND)
     cjsh_add_test(NAME shell_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"
                 $<TARGET_FILE:cjsh>)
+    cjsh_add_test(NAME scoped_dialect.core
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_scoped_dialects.py"
+                $<TARGET_FILE:cjsh>)
     if(UNIX)
         foreach(scoped_group hooks starship+zoxide_bash oh-my-posh+zoxide_bash zoxide_posix fzf)
             cjsh_add_test(NAME scoped_dialect.${scoped_group}
