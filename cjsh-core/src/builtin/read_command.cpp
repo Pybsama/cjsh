@@ -876,9 +876,16 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
             }
         }
         auto* interpreter = shell->get_interpreter();
+        auto& variables = interpreter->get_variable_manager();
+        if (config::uses_bash_variables() && variables.is_associative_array(name)) {
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         kReadCommandName,
+                         name + ": not an indexed array",
+                         {}});
+            return false;
+        }
         // Zsh keeps the read status when a special parameter rejects the array.
-        return interpreter->get_variable_manager().set_indexed_array_elements(name, values,
-                                                                              false) ||
+        return variables.set_indexed_array_elements(name, values, false) ||
                (config::is_zsh_mode() && interpreter->line_stopped());
     }
     // These shells trim IFS whitespace even after a backslash in the final variable.
