@@ -457,6 +457,28 @@ else
 fi
 
 utf8_locale=$(locale -a | awk 'tolower($0) ~ /^(en_us|c)\.utf-?8$/ { print; exit }')
+for dialect in cjsh bash; do
+    OUT=$(printf 'é😀😀éx\n' | LC_ALL="${utf8_locale:-C.UTF-8}" "$CJSH_PATH" --dialect "$dialect" -c '
+        IFS= read -r -n 2 first && IFS= read -r -N 2 second && IFS= read -r rest &&
+        printf "<%s><%s><%s>" "$first" "$second" "$rest"
+    ')
+    if [ "$?" -eq 0 ] && [ "$OUT" = "<é😀><😀é><x>" ]; then
+        pass_test "$dialect read -n and -N count whole UTF-8 characters"
+    else
+        fail_test "$dialect read -n and -N split UTF-8 input (got '$OUT')"
+    fi
+
+    OUT=$(printf 'éx\n' | LC_ALL=C "$CJSH_PATH" --dialect "$dialect" -c '
+        IFS= read -r -n 1 first && IFS= read -r -N 1 second && IFS= read -r rest &&
+        printf "<%s%s><%s>" "$first" "$second" "$rest"
+    ')
+    if [ "$?" -eq 0 ] && [ "$OUT" = "<é><x>" ]; then
+        pass_test "$dialect read -n and -N count bytes in the C locale"
+    else
+        fail_test "$dialect read -n and -N in the C locale (got '$OUT')"
+    fi
+done
+
 OUT=$(printf '  café § naïve§ a\\§b§§end  \n' | LC_ALL="${utf8_locale:-C.UTF-8}" "$CJSH_PATH" -c '
     IFS=" §" read -a fields && printf "<%s>" "${fields[@]}"
 ')

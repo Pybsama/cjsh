@@ -271,8 +271,10 @@ In both dialects, `read -d` accepts a single-byte delimiter. An empty delimiter 
 For example, `IFS= read -r -d '' path` reads one NUL-terminated pathname, including any embedded newlines.
 When you omit the variable name and the `-a` option, `read` assigns the record to `REPLY` without field splitting.
 Native and Bash modes accept array elements as targets, as in `read 'values[1]'`.
-In native mode, `read -n` stops at the delimiter or the input limit.
-It counts escaped input once and excludes backslash-newline pairs, unless you use `-r`.
+In native and Bash modes, `read -n` and `read -N` count characters in the current locale.
+`read -r -n 1` reads all of `é` in a UTF-8 locale and just its first byte in the C locale.
+`read -N` ignores the delimiter. `read -n` stops at the delimiter or the input limit.
+Without `-r`, `read -n` counts escaped input once and excludes backslash-newline pairs.
 In native mode, `read -t 0` checks whether input or EOF is ready.
 It leaves the input and destination variables untouched.
 At end of input, `read` assigns the partial record and returns status 1.

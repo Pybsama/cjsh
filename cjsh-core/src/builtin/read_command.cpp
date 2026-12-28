@@ -533,7 +533,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         char c = 0;
         int remaining = options.nchars;
         bool escaped = false;
-        const bool count_chars = remaining > 0 && MB_CUR_MAX > 1 && config::is_zsh_mode();
+        const bool count_chars = remaining > 0 && MB_CUR_MAX > 1;
         std::mbstate_t state{};
         while (remaining != 0 && read_char(c)) {
             if (!options.exact_nchars && !escaped && options.delim.find(c) != std::string::npos) {
