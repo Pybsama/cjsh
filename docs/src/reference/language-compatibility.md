@@ -262,6 +262,8 @@ In a `printf` format, `\c` is text, as in Bash and dash. Only a `%b` operand sto
 `alias -p` prints all aliases in reusable form, ignores operands, and returns status 0.
 In a deleted directory, `pwd -P` writes an error to standard error and returns status 1. Without `--posix`, `pwd` and `pwd -L` print the last known path and return status 0. In POSIX mode, `pwd`, `pwd -L`, and `pwd -P` all fail with status 1.
 `mapfile -C` runs its callback before it assigns the array element.
+If `-u` names a closed file descriptor, `mapfile` and `readarray` report an error, return status 1 and leave the array unchanged.
+An open descriptor at end of file still clears the array unless you specify `-O`.
 `declare -fx` exports functions and returns status 0.
 `type` without a name prints nothing and gives status 0, as in Bash and dash.
 For `%s`, `printf` ignores the `0` flag and pads the field with spaces.
