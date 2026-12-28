@@ -36,13 +36,14 @@ if [ -f README.md ] && [ ! -L README.md ] &&
         ':(exclude)README.md' \
         ':(exclude)CHANGELOG.md' \
         ':(exclude)CONTRIBUTING.md' \
-        ':(exclude)PACKAGING.md' \
         ':(exclude)SECURITY.md' \
         ':(exclude)cjsh-core/README.md' \
         ':(exclude)cjsh-isocline/README.md' \
         ':(exclude)tests/README.md' \
         ':(exclude)tests/posix/README.md' \
-        ':(exclude).github/maintenance/ROUTINES.md'
+        ':(exclude)tools/README.md' \
+        ':(exclude).github/maintenance/ROUTINES.md' &&
+    git diff --cached --quiet --no-renames "$1" -- docs/man
 then
     echo docs_only=true
 fi

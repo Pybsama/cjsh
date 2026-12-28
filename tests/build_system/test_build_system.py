@@ -585,8 +585,8 @@ class BuildSystemConfigurationTests(unittest.TestCase):
             main.mkdir()
             subprocess.run(["git", "init", "-q", "--separate-git-dir", main / ".git", work],
                            check=True)
-            (work / "tests").mkdir()
-            shutil.copy(self.source_dir / "tests/ci.sh", work / "tests")
+            (work / "tools").mkdir()
+            shutil.copy(self.source_dir / "tools/ci.sh", work / "tools")
             tools = root / "tools"
             tools.mkdir()
             for tool in ("dirname", "git", "grep"):
@@ -612,7 +612,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
             env.pop("CJSH_YASH_SRC_DIR", None)
 
             def configure() -> dict[str, str]:
-                result = subprocess.run([shutil.which("bash"), "tests/ci.sh"], cwd=work,
+                result = subprocess.run([shutil.which("bash"), "tools/ci.sh"], cwd=work,
                                         env=env, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
                 return parse_cmake_cache(work / "build/release/CMakeCache.txt")
@@ -649,6 +649,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("6 tests failed out of 6", result.stdout)
         self.assertIn("conformance.oils.bash", result.stdout)
+        self.assertIn("sh tools/setup-conformance.sh", result.stdout)
         self.assertIn("-DCJSH_OILS_SPEC_DIR=", result.stdout)
         self.assertIn("-DCJSH_YASH_SRC_DIR=", result.stdout)
 
@@ -775,7 +776,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         repo.mkdir()
         for name in ("CMakeLists.txt", "LICENSE", "THIRD_PARTY_NOTICES", "README.md"):
             shutil.copyfile(self.source_dir / name, repo / name)
-        for name in ("cmake", "cjsh-core", "cjsh-isocline", "man", "tests"):
+        for name in ("cmake", "cjsh-core", "cjsh-isocline", "docs/man", "tests"):
             shutil.copytree(
                 self.source_dir / name, repo / name, symlinks=True,
                 ignore=shutil.ignore_patterns("node_modules", "__pycache__", "build"),
@@ -813,7 +814,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         cjsh_binary = stage / "bin/cjsh"
         self.assertEqual(
             (stage / "share/man/man1/cjsh.1").read_bytes(),
-            (self.source_dir / "man/cjsh.1").read_bytes(),
+            (self.source_dir / "docs/man/cjsh.1").read_bytes(),
         )
         version = subprocess.check_output([str(cjsh_binary), "--version"], text=True, timeout=30)
         self.assertTrue(version.startswith(f"cjsh {tag} (git "), version)

@@ -140,12 +140,12 @@ class WorkflowTests(unittest.TestCase):
             (root / "docs").mkdir()
             (root / "docs/guide.md").touch()
             for rel in (
-                "PACKAGING.md",
                 "cjsh-core/README.md",
                 "cjsh-isocline/README.md",
                 "tests/README.md",
                 "tests/posix/README.md",
                 "tests/docs/check.py",
+                "tools/README.md",
                 ".github/maintenance/ROUTINES.md",
             ):
                 target = root / rel
@@ -167,6 +167,11 @@ class WorkflowTests(unittest.TestCase):
             git("rm", "-q", "-f", "docs/source.md")
             (root / "LICENSE").write_text("MIT\n")
             git("add", "LICENSE")
+            self.assertEqual(docs_only(base), "")
+            git("rm", "-q", "-f", "LICENSE")
+            (root / "docs/man").mkdir(parents=True, exist_ok=True)
+            (root / "docs/man/cjsh.1").write_text(".TH CJSH 1\n")
+            git("add", "docs/man/cjsh.1")
             self.assertEqual(docs_only(base), "")
 
     def test_external_actions_are_pinned_to_commit_shas(self):
@@ -245,7 +250,9 @@ class WorkflowTests(unittest.TestCase):
                 return parsed
 
             lf_paths = [
-                "tests/ci.sh",
+                "tools/ci.sh",
+                "tools/dev-setup.sh",
+                "tools/setup-conformance.sh",
                 "sample.cjsh",
                 "tests/lint.py",
                 "tests/fuzz/corpus/sample",
