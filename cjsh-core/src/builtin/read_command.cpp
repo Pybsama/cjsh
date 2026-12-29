@@ -835,7 +835,11 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
 
     if (options.array_name) {
         const std::string& name = *options.array_name;
-        if (options.echo != 'e' && !readonly_manager_can_assign(name, kReadCommandName)) {
+        auto* interpreter = shell->get_interpreter();
+        auto& variables = interpreter->get_variable_manager();
+        const std::string resolved = variables.resolve_nameref_reference(name);
+        if (options.echo != 'e' && (!readonly_manager_can_assign(resolved, kReadCommandName) ||
+                                    !variables.writable(resolved, kReadCommandName))) {
             return false;
         }
         std::vector<std::string> values;
@@ -857,8 +861,6 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
                 return true;
             }
         }
-        auto* interpreter = shell->get_interpreter();
-        auto& variables = interpreter->get_variable_manager();
         if (config::uses_bash_variables() && variables.is_associative_array(name)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          kReadCommandName,

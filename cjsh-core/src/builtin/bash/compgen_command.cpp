@@ -35,6 +35,7 @@
 #include "compspec.h"
 #include "error_out.h"
 #include "interpreter.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "variable_manager.h"
 
@@ -68,6 +69,11 @@ int compgen_command(const std::vector<std::string>& args, Shell* shell) {
     const int status = candidates.empty() && parsed.has_spec_flags ? 1 : 0;
     if (!parsed.array_name.empty()) {
         auto& variables = shell->get_interpreter()->get_variable_manager();
+        const std::string resolved = variables.resolve_nameref_reference(parsed.array_name);
+        if (!readonly_manager_can_assign(resolved, "compgen") ||
+            !variables.writable(resolved, "compgen")) {
+            return 1;
+        }
         if (variables.is_associative_array(parsed.array_name)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "compgen",
