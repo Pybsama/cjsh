@@ -37,6 +37,10 @@
 #include "variable_manager.h"
 
 class Shell;
+class VariableManager;
+
+void print_zsh_value(const std::string& name, const VariableManager& variables,
+                     bool explicit_name = false);
 
 // Literal arrays retain their fields and their position among the scalar operands.
 using DeclarationArrays = std::unordered_map<size_t, std::vector<VariableManager::ArrayElement>>;

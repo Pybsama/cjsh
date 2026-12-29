@@ -414,9 +414,7 @@ Parser::Token Parser::lex() {
         not_available("process substitution", pos_);
     }
     // A tolerant POSIX scan reads <( as two operators, as the POSIX grammar does.
-    const bool zsh_glob_group =
-        rules_.dialect == config::ShellDialect::Zsh && ch == '(' &&
-        (allow_zsh_glob_word_ || (in_double_bracket_ && expect_test_pattern_));
+    const bool zsh_glob_group = ch == '(' && at_zsh_glob_group();
     const bool zsh_number = ch == '<' && rules_.dialect == config::ShellDialect::Zsh &&
                             zsh_number_pattern_size(source_.substr(pos_)) != 0;
     if (is_metachar(ch) && !zsh_number &&
@@ -723,7 +721,8 @@ Word Parser::scan_word() {
                 (word.parts.size() == 1 || rules_.dialect == config::ShellDialect::Zsh)) {
                 const std::string_view text =
                     source_.substr(word.span.begin, pos_ - word.span.begin);
-                const auto equals = assignment_equals(text, true);
+                const auto equals =
+                    assignment_equals(text, true, rules_.dialect == config::ShellDialect::Zsh);
                 if (equals && *equals + 1 == text.size()) {
                     if (!rules_.array_assignment) {
                         if (scan_ != nullptr) {
@@ -735,8 +734,7 @@ Word Parser::scan_word() {
                     continue;
                 }
             }
-            if (allow_zsh_glob_word_ || (rules_.dialect == config::ShellDialect::Zsh &&
-                                         in_double_bracket_ && expect_test_pattern_)) {
+            if (at_zsh_glob_group()) {
                 word.parts.push_back(scan_extended_glob(pos_));
                 continue;
             }
@@ -819,12 +817,27 @@ Word Parser::scan_word() {
     return word;
 }
 
+bool Parser::at_zsh_glob_group() const {
+    if (rules_.dialect != config::ShellDialect::Zsh) {
+        return false;
+    }
+    if (in_double_bracket_ && expect_test_pattern_) {
+        return true;
+    }
+    if (!allow_zsh_glob_word_) {
+        return false;
+    }
+    // An empty pair ends the list of names in a function definition.
+    const auto next = source_.find_first_not_of(" \t", pos_ + 1);
+    return next == std::string_view::npos || source_[next] != ')';
+}
+
 bool Parser::at_zsh_qualifier(size_t begin) const {
     if (rules_.dialect != config::ShellDialect::Zsh || in_double_bracket_ || begin == pos_) {
         return false;
     }
     const auto prefix = source_.substr(begin, pos_ - begin);
-    if (prefix.back() == '=' && assignment_equals(prefix, true) == prefix.size() - 1) {
+    if (prefix.back() == '=' && assignment_equals(prefix, true, true) == prefix.size() - 1) {
         return false;
     }
     const auto close = source_.find(')', pos_ + 1);
@@ -906,7 +919,8 @@ void Parser::scan_word_discard_ast(Token& token) {
                 ((all_literal && literal_count == 1) ||
                  rules_.dialect == config::ShellDialect::Zsh)) {
                 const std::string_view text = source_.substr(word_begin, pos_ - word_begin);
-                const auto equals = assignment_equals(text, true);
+                const auto equals =
+                    assignment_equals(text, true, rules_.dialect == config::ShellDialect::Zsh);
                 if (equals && *equals + 1 == text.size()) {
                     if (!rules_.array_assignment) {
                         break;  // A tolerant POSIX scan ends the word before (.

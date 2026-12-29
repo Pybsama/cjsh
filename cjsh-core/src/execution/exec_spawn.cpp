@@ -63,6 +63,7 @@
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "suggestion_utils.h"
+#include "zsh_multios.h"
 
 #if !defined(__GLIBC__) || !defined(_GNU_SOURCE)
 extern "C" char** environ;
@@ -268,6 +269,10 @@ pid_t spawn_external_command_with_actions(
     const std::vector<std::string>& args, const std::string& path, int stdin_fd, int stdout_fd,
     const std::vector<CommandRedirection>& redirections,
     const std::vector<std::array<int, 2>>* forbidden_dup_pipes, bool separate_process_group) {
+    if (ZshMultios::enabled() && !redirections.empty() &&
+        (redirections.size() > 1 || stdin_fd >= 0 || stdout_fd >= 0)) {
+        return -1;
+    }
     const bool noclobber = shell && shell->get_shell_option(ShellOption::Noclobber);
     std::vector<std::pair<int, bool>> fd_state;
     const auto set_fd_state = [&](int fd, bool open_state) {
@@ -461,6 +466,12 @@ pid_t spawn_external_command_with_actions(
                 break;
             }
             if (action.kind == PlannedAction::Kind::Open) {
+                // Opening a FIFO during spawn can block the parent before it starts the peer.
+                struct stat info{};
+                if (stat(action.path, &info) == 0 && S_ISFIFO(info.st_mode)) {
+                    actions_ok = false;
+                    break;
+                }
                 actions_ok = posix_spawn_file_actions_addopen(&file_actions, action.fd, action.path,
                                                               action.open_flags, 0666) == 0;
             } else if (action.kind == PlannedAction::Kind::Dup2) {

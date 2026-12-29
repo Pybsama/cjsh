@@ -333,7 +333,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         bool append = false;
         target = normalize_assignment_target(std::move(target), append);
         const std::string base_name = assignment_target_base_name(target);
-        if (!is_valid_identifier(base_name)) {
+        if (!is_valid_identifier(base_name) && !config::is_zsh_positional(base_name)) {
             return std::nullopt;
         }
         extended_target = extended_target || append || target.find('[') != std::string::npos;
@@ -427,6 +427,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
     const auto trace_xtrace_value = [](const std::string& val) -> std::string {
         return val.empty() ? std::string() : cjsh_env::quote_trace_value(val);
     };
+    // Zsh applies an external prefix in the child. A readonly error ends only that command.
+    const bool external_prefix = prefix_scope && prefix_scope->is_external();
     std::string trace_line;
     std::optional<int> substitution_status;
     for (size_t i = 0; i < assignments.size(); ++i) {
@@ -488,7 +490,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
                 trace_array_assignment(normalized_target + (append ? "+=" : "="), word.parts.back(),
                                        source, expansion);
             }
-            const int status = assign_array_values(normalized_target, expansion, append);
+            const int status =
+                assign_array_values(normalized_target, expansion, append, external_prefix);
             if (status != 0) {
                 return set_last_status(status);
             }
@@ -524,7 +527,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         // A readonly target, or a nameref to one, reports its error and ends the command.
         if (readonly_manager_is(name) ||
             readonly_manager_is(variable_manager.write_target_name(normalized_target))) {
-            const int status = handle_env_assignment({assignments[i]});
+            const int status = handle_env_assignment({assignments[i]}, 0, external_prefix);
             if (config::dialect_policy().assignment_failure_aborts_list && status != 0) {
                 list_abort_ = true;
             }

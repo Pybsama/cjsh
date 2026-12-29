@@ -715,7 +715,7 @@ bool parse_env_assignment(const std::string& arg, std::string& name, std::string
     }
 
     parsed_name = trim_whitespace(parsed_name);
-    if (!is_valid_identifier(parsed_name)) {
+    if (!is_valid_identifier(parsed_name) && !(config::is_zsh_mode() && parsed_name == "0")) {
         return false;
     }
 

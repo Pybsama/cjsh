@@ -72,6 +72,7 @@ extern "C" char** environ;
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "command_command.h"
 #include "command_line_utils.h"
 #include "error_out.h"
 #include "grammar_rules.h"
@@ -860,7 +861,8 @@ std::string quote_reusable_value(std::string_view value) {
     if (value.empty()) {
         return "''";
     }
-    if (value_needs_ansi_quote(value) || has_shell_meta(value)) {
+    if (value_needs_ansi_quote(value) || has_shell_meta(value) ||
+        (config::is_zsh_mode() && value.find_first_of("=#~") != std::string_view::npos)) {
         return quote_single_value(value);
     }
     return std::string(value);
@@ -1670,36 +1672,8 @@ int readonly_assignment_exit(const std::vector<std::string>& args, size_t first)
     if (!interpreter) {
         return script_error_exit(1);
     }
-    // A failed prefix prevents an external command from starting. The shell can continue.
-    if (first < args.size() && !interpreter->has_function(args[first])) {
-        const auto& command = args[first];
-        if (command == "command") {
-            // Only command -v and -V use a Zsh builtin.
-            for (++first; first < args.size(); ++first) {
-                const auto& option = args[first];
-                if (option == "--") {
-                    return first + 1 == args.size() ? 0 : 1;
-                }
-                if (option.empty() || option.front() != '-') {
-                    return 1;
-                }
-                if (option.find_first_of("vV") != std::string::npos) {
-                    break;
-                }
-            }
-            if (first == args.size()) {
-                return 0;
-            }
-        } else {
-            if (command == "builtin" && first + 1 < args.size()) {
-                ++first;
-            }
-            const auto* builtins = shell->get_builtins();
-            if (!builtins || !builtins->has_builtin_entry(args[first]) ||
-                builtins->is_builtin_disabled(args[first])) {
-                return 1;
-            }
-        }
+    if (zsh_prefix_failure_is_local(zsh_prefix_scope(*shell, args, first))) {
+        return 1;
     }
     return interpreter->stop_failed_expansion();
 }
@@ -1861,7 +1835,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
             // status with the success result of executing an empty block.
             // An alias can leave a command open, or close it. The expanded text decides
             // where the command ends.
-            if (!shell->get_aliases().empty() &&
+            if (shell->get_parser()->has_aliases() &&
                 (config::is_posix_mode() || shell->get_shell_option(ShellOption::ExpandAliases))) {
                 completeness.reset();
                 if (!completeness.complete(shell->get_parser()->expand_aliases(script_content),

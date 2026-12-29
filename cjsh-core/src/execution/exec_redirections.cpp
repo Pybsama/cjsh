@@ -70,6 +70,7 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
+#include "zsh_multios.h"
 
 using namespace exec_internal;
 
@@ -309,11 +310,28 @@ void detach_redirected_substitutions(ProcessSubstitutionResources& resources) {
                    children.end());
 }
 
+// Keep copies clear of duplication sources as well as destinations.
+int first_backup_fd(const Command& cmd) {
+    int highest = 9;
+    for (const auto& redirection : cmd.redirection_order) {
+        highest = std::max({highest, redirection.destination_fd(), redirection.target_fd});
+    }
+    return highest == std::numeric_limits<int>::max() ? -1 : highest + 1;
+}
+
+void trace_redirected_command(const Command& cmd) {
+    // Prefix assignments and declarations build their trace inside the action.
+    if (cmd.zsh_trace && !cmd.redirection_order.empty() && !cmd.tree_action && !cmd.traced &&
+        !cmd.args.empty()) {
+        shell->trace_command(cmd);
+    }
+}
+
 // apply operations left to right, including repeated targets and descriptor closes.
 // descriptor duplication observes the source as it exists at that point, so summary
 // fields cannot replace this sequence. callers decide how to report or unwind errors.
 template <typename ErrorHandler>
-bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
+bool apply_ordered_redirections(const Command& cmd, ZshMultios& multios, ErrorHandler&& on_error) {
     auto fail = [&](ErrorType type, const std::string& message) {
         on_error(type, message);
         return false;
@@ -326,6 +344,8 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                         path + ": cannot overwrite existing file (noclobber is set)");
         }
 
+        // A pipeline child can exit as its peer opens a FIFO. A retry could wait forever.
+        SignalMask fifo_mask(SIGCHLD);
         auto redirect_result = cjsh_filesystem::redirect_fd(path, fd, flags, force_overwrite);
         if (redirect_result.is_error()) {
             return fail(ErrorType::UNKNOWN_ERROR, redirect_result.error());
@@ -333,17 +353,8 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
         return true;
     };
 
-    for (size_t i = 0; i < cmd.redirection_order.size(); ++i) {
-        // A sibling can exit while this open waits for its FIFO peer.
-        std::optional<SignalMask> fifo_mask;
-        for (const auto& substitution : cmd.process_substitutions) {
-            if (substitution.destination == ProcessSubstitutionDestination::Redirection &&
-                substitution.index == i) {
-                fifo_mask.emplace(SIGCHLD);
-                break;
-            }
-        }
-        const auto& redirection = cmd.redirection_order[i];
+    for (const auto& redirection : cmd.redirection_order) {
+        multios.before(redirection);
         switch (redirection.type) {
             case CommandRedirectionType::ReadWrite:
                 if (!redirect_file(redirection.value, redirection.fd, O_RDWR | O_CREAT, true)) {
@@ -442,6 +453,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
         }
     }
 
+    multios.connect();
     return true;
 }
 
@@ -631,8 +643,9 @@ ProcessSubstitutionResources setup_process_substitutions(
             field.replace(slot.byte_offset, slot.spelling.size(), paths[i]);
         }
         // The trace shows the path that the command gets, as in Bash.
-        if (!cmd.args.empty() && !cmd.tree_action && !cmd.traced) {
-            shell->trace_command(cmd.args, cmd.assignment_word_count);
+        if (!cmd.args.empty() && !cmd.tree_action && !cmd.traced &&
+            (!cmd.zsh_trace || cmd.redirection_order.empty())) {
+            shell->trace_command(cmd);
         }
     } catch (...) {
         // roll back helpers already launched before propagating a partial setup
@@ -742,9 +755,29 @@ int append_flags(CommandRedirectionType type) {
 }
 
 void apply_child_redirections(const Command& command) {
-    (void)apply_ordered_redirections(command, [](ErrorType type, const std::string& message) {
+    // The child keeps the caller's trace descriptor until it exits or executes a program.
+    if (command.zsh_simple_command && shell && shell->get_shell_option(ShellOption::Xtrace) &&
+        shell->zsh.trace.output == STDERR_FILENO && command.redirects_fd(STDERR_FILENO)) {
+        const int minimum = first_backup_fd(command);
+        const int copy = minimum < 0 ? -1 : cjsh_filesystem::dup_cloexec(STDERR_FILENO, minimum);
+        if (minimum < 0 || (copy < 0 && errno != EBADF)) {
+            child_exit_with_error(ErrorType::RUNTIME_ERROR, "", "cannot save the trace descriptor",
+                                  EXIT_FAILURE);
+        }
+        shell->zsh.trace.output = copy;
+    }
+    ZshMultios multios(command);
+    const auto fail = [&](ErrorType type, const std::string& message) {
+        multios.wait(true);
         child_exit_with_error(type, "", message, EXIT_FAILURE);
-    });
+    };
+    try {
+        (void)apply_ordered_redirections(command, multios, fail);
+        multios.supervise_child();
+    } catch (const std::runtime_error& error) {
+        fail(ErrorType::RUNTIME_ERROR, error.what());
+    }
+    trace_redirected_command(command);
 }
 
 }  // namespace exec_internal
@@ -760,8 +793,11 @@ int Exec::pin_command_redirections(Command& cmd, const std::function<int()>& act
     }
     std::sort(changed.begin(), changed.end());
     changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
-    // A copy must not take the number of a descriptor that the command names.
-    const int first_copy = std::max(changed.empty() ? 0 : changed.back(), 9) + 1;
+    const int first_copy = first_backup_fd(cmd);
+    if (first_copy < 0) {
+        set_error(ErrorType::RUNTIME_ERROR, "", "file descriptor is too large", {});
+        return EX_OSERR;
+    }
     std::vector<CommandRedirection> pinned;
     const auto pin_and_run = [&]() -> int {
         for (const int fd : changed) {
@@ -810,14 +846,10 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     if (preserve_action_fds) {
         redirected_fds = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
     }
-    int highest_fd = 9;
-    auto record_fd = [&](int fd, bool redirected) {
-        if (fd >= 0) {
-            highest_fd = std::max(highest_fd, fd);
-            if (redirected && std::find(redirected_fds.begin(), redirected_fds.end(), fd) ==
-                                  redirected_fds.end()) {
-                redirected_fds.push_back(fd);
-            }
+    auto record_fd = [&](int fd) {
+        if (fd >= 0 &&
+            std::find(redirected_fds.begin(), redirected_fds.end(), fd) == redirected_fds.end()) {
+            redirected_fds.push_back(fd);
         }
     };
     // Bash leaves the descriptor of {name}>file open unless varredir_close is set.
@@ -827,21 +859,19 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         const int fd = redirection.destination_fd();
         const bool keep = !close_named && std::find(cmd.named_fds.begin(), cmd.named_fds.end(),
                                                     fd) != cmd.named_fds.end();
-        record_fd(fd, !keep);
-        record_fd(redirection.target_fd, false);
+        if (!keep) {
+            record_fd(fd);
+        }
         if (redirection.type == CommandRedirectionType::BothOutput) {
-            record_fd(STDERR_FILENO, true);
+            record_fd(STDERR_FILENO);
         }
     }
     std::sort(redirected_fds.begin(), redirected_fds.end());
-    if (highest_fd == std::numeric_limits<int>::max()) {
+    const int min_fd = first_backup_fd(cmd);
+    if (min_fd < 0) {
         set_error(ErrorType::RUNTIME_ERROR, command_name, "file descriptor is too large", {});
         return EX_OSERR;
     }
-
-    // backups must not occupy any descriptor named by the command, including duplication
-    // sources: otherwise saving stdout could make an invalid `1>&10` unexpectedly succeed.
-    const int min_fd = highest_fd + 1;
 
     // a loop or function can launch foreground jobs while its redirections are active.
     // keep the owned terminal handle usable even when the command redirects or closes it,
@@ -889,6 +919,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     }
 
     ProcessSubstitutionResources proc_resources;
+    ZshMultios multios(cmd);
     // The descriptors close before the wait, so a >( ) reader sees the end of its input.
     auto restore_descriptors = [&](bool terminate_process_subs) {
         read_command_flush_buffer();
@@ -911,6 +942,9 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             }
         }
         close_backups();
+        if (!persist_fd_changes || terminate_process_subs) {
+            multios.wait(terminate_process_subs);
+        }
         if (persist_fd_changes && !terminate_process_subs) {
             detach_redirected_substitutions(proc_resources);
         }
@@ -924,9 +958,10 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         proc_resources = setup_process_substitutions(cmd);
 
         ErrorInfo redirection_error;
-        if (!apply_ordered_redirections(cmd, [&](ErrorType type, const std::string& message) {
-                redirection_error = {type, "", message, {}};
-            })) {
+        if (!apply_ordered_redirections(cmd, multios,
+                                        [&](ErrorType type, const std::string& message) {
+                                            redirection_error = {type, "", message, {}};
+                                        })) {
             // Report the error while the earlier redirections of the command apply, as Bash does.
             // A negated pipeline gives status 0, and no later step prints the
             // error of a status 0.
@@ -952,6 +987,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         }
         int exit_code = 0;
         try {
+            trace_redirected_command(cmd);
             exit_code = action();
         } catch (const std::runtime_error& error) {
             auto* interpreter = shell ? shell->get_interpreter() : nullptr;

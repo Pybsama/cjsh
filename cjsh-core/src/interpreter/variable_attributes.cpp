@@ -119,6 +119,11 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint1
         if (frame < local_variable_stack.size() && !zsh_parameter_local(name)) {
             return;
         }
+        if (name == "argv") {
+            auto arguments = zsh_arguments();
+            finish_indexed_assignment(name, frame, arguments);
+            return;
+        }
         IndexedArray* array =
             frame < local_variable_stack.size() ? get_local_array(name) : get_global_array(name);
         if (array != nullptr) {

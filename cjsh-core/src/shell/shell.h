@@ -126,6 +126,8 @@ enum class ShellOption : std::uint8_t {
     AppendCreate,
     ClobberEmpty,
     KshArrays,
+    KshZeroSubscript,
+    AliasFuncDef,
     FunctionArgZero,
     Rcs,
     Beep,
@@ -139,6 +141,7 @@ enum class ShellOption : std::uint8_t {
     LocalOptions,
     LocalPatterns,
     LocalTraps,
+    PosixAliases,
     PosixBuiltins,
     GlobalExport,
     ShGlob,
@@ -146,6 +149,9 @@ enum class ShellOption : std::uint8_t {
     PromptPercent,
     PromptBang,
     Multibyte,
+    Multios,
+    ShNullCmd,
+    CshNullCmd,
     Count
 };
 
@@ -180,8 +186,43 @@ struct ZshState {
         Trace& current;
         Trace saved;
     };
+    using AliasMap = std::unordered_map<std::string, std::string>;
+    AliasMap global_aliases;
+    AliasMap suffix_aliases;
+    const AliasMap::value_type* suffix_alias(const std::string& name) const;
     std::string substitution_pattern;
     std::string substitution_replacement;
+    struct Location {
+        std::string file;
+        size_t line = 0;
+
+        std::string text() const {
+            return file + ":" + std::to_string(line);
+        }
+    };
+    struct Frame {
+        std::string_view context;
+        std::string name;
+        Location caller;
+        Location call_file;
+        Location source;
+    };
+    std::vector<Frame> evaluations;
+
+    const Frame* active_frame() const;
+    Location definition_location(std::string_view file, size_t line) const;
+};
+
+class ZshEvaluation {
+   public:
+    explicit ZshEvaluation(std::string_view context, std::string_view name = {},
+                           std::string_view source = {}, size_t line = 0);
+    ~ZshEvaluation();
+    ZshEvaluation(const ZshEvaluation&) = delete;
+    ZshEvaluation& operator=(const ZshEvaluation&) = delete;
+
+   private:
+    ZshState* owner_ = nullptr;
 };
 
 struct ShellOptionDescriptor {
@@ -232,6 +273,7 @@ class Shell {
     int execute_commands(const std::string& script, size_t first_line = 0);
     int execute_command(std::vector<std::string> args);
     int execute_prepared_command(cjsh_env::PreparedCommand command);
+    void trace_command(const Command& command) const;
     void trace_command(const std::vector<std::string>& args, size_t assignment_count) const;
     int execute_script_file(const std::filesystem::path& path, bool optional = false);
     int execute_script_content(const std::string& content, const std::string& source_path,

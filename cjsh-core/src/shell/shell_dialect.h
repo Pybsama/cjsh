@@ -204,6 +204,17 @@ inline bool uses_bash_variables() {
     return dialect_policy().bash_dynamic_vars;
 }
 
+inline bool is_zsh_positional(std::string_view name) {
+    return !name.empty() && name.front() >= '0' && name.front() <= '9' &&
+           dialect_policy().zsh_dynamic_vars &&
+           name.find_first_not_of("0123456789") == std::string_view::npos;
+}
+
+inline bool is_zsh_trace_array(std::string_view name) {
+    return name == "funcstack" || name == "functrace" || name == "funcfiletrace" ||
+           name == "funcsourcetrace";
+}
+
 inline bool is_zsh_dimension(std::string_view name) {
     return (name == "LINES" || name == "COLUMNS") && is_zsh_mode();
 }
@@ -214,8 +225,10 @@ inline bool is_zsh_id(std::string_view name) {
 inline bool is_readonly_dialect_variable(std::string_view name) {
     const auto policy = dialect_policy();
     return ((name == "UID" || name == "EUID") && policy.extended_dynamic_vars) ||
-           ((name == "GID" || name == "EGID" || name == "ZSH_SUBSHELL") &&
-            policy.zsh_dynamic_vars) ||
+           (policy.zsh_dynamic_vars &&
+            (name == "GID" || name == "EGID" || name == "ZSH_SUBSHELL" || name == "status" ||
+             name == "ARGC" || is_zsh_trace_array(name) || name == "zsh_eval_context" ||
+             name == "ZSH_EVAL_CONTEXT")) ||
            ((name == "SHELLOPTS" || name == "BASHOPTS" || name == "BASH_VERSINFO") &&
             policy.bash_dynamic_vars) ||
            (name == "PPID" && is_bash_mode());

@@ -47,6 +47,7 @@
 #include "builtin.h"
 #include "error_out.h"
 #include "exec.h"
+#include "flags.h"
 #include "interpreter.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
@@ -55,6 +56,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "string_utils.h"
 
 bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const {
     const auto policy = config::dialect_policy();
@@ -120,7 +122,9 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
         ((name == "GID" || name == "EGID") && policy.zsh_dynamic_vars)) {
         return !zsh_hides_special(name) && !has_global_scalar_binding(std::string(name));
     }
-    if ((name == "ZSH_SUBSHELL" && policy.zsh_dynamic_vars) || name == "HISTCMD") {
+    if (name == "HISTCMD" ||
+        (policy.zsh_dynamic_vars && (name == "ZSH_SUBSHELL" || name == "ARGC" || name == "status" ||
+                                     name == "ZSH_EVAL_CONTEXT"))) {
         return !zsh_hides_special(name);
     }
     return ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
@@ -129,8 +133,13 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
 }
 
 bool VariableManager::is_dynamic_array(std::string_view name) const {
-    if (name == "pipestatus") {
-        return config::dialect_policy().zsh_dynamic_vars;
+    if (config::dialect_policy().zsh_dynamic_vars) {
+        if (name == "argv") {
+            return is_local_variable("argv") ? !is_declared_unset("argv")
+                                             : unset_dynamic_scalars_.count("argv") == 0;
+        }
+        return name == "pipestatus" || config::is_zsh_trace_array(name) ||
+               name == "zsh_eval_context";
     }
     return (name == "DIRSTACK" || name == "FUNCNAME" || name == "BASH_SOURCE" ||
             name == "BASH_LINENO" || name == "BASH_VERSINFO") &&
@@ -140,6 +149,15 @@ bool VariableManager::is_dynamic_array(std::string_view name) const {
 std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string_view name) const {
     if (!is_dynamic_bash_scalar(name)) {
         return std::nullopt;
+    }
+    if (name == "ARGC") {
+        return std::to_string(flags::get_positional_parameter_count());
+    }
+    if (name == "status") {
+        return std::to_string(pipeline_status_utils::last_status());
+    }
+    if (name == "ZSH_EVAL_CONTEXT") {
+        return string_utils::join_strings(read_dynamic_array("zsh_eval_context"), ":");
     }
     if (name == "BASHPID") {
         return std::to_string(getpid());
@@ -238,6 +256,35 @@ std::vector<std::string> VariableManager::read_dynamic_array(std::string_view na
         }
         if (result.empty()) {
             result.push_back(std::to_string(pipeline_status_utils::last_status()));
+        }
+        return result;
+    }
+    if (name == "argv") {
+        return flags::get_positional_parameters();
+    }
+    if (config::is_zsh_trace_array(name)) {
+        std::vector<std::string> result;
+        const auto& frames = shell->zsh.evaluations;
+        for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
+            if (it->name.empty()) {
+                continue;
+            }
+            if (name == "funcstack") {
+                result.push_back(it->name);
+            } else if (name == "functrace") {
+                result.push_back(it->caller.text());
+            } else if (name == "funcfiletrace") {
+                result.push_back(it->call_file.text());
+            } else {
+                result.push_back(it->source.text());
+            }
+        }
+        return result;
+    }
+    if (name == "zsh_eval_context") {
+        std::vector<std::string> result{config::execute_command ? "cmdarg" : "toplevel"};
+        for (const auto& frame : shell->zsh.evaluations) {
+            result.emplace_back(frame.context);
         }
         return result;
     }

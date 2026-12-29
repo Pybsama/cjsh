@@ -42,6 +42,7 @@
 #include "arithmetic_evaluator.h"
 #include "cjsh_filesystem.h"
 #include "expansion_engine.h"
+#include "flags.h"
 #include "readonly_command.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -200,9 +201,19 @@ void VariableManager::remove_zsh_tie(const ZshTie& tie) {
     }
 }
 
-void VariableManager::ZshCommandScope::save(const std::string& name) {
-    if (std::any_of(bindings.begin(), bindings.end(),
-                    [&](const auto& item) { return item.name == name; })) {
+void VariableManager::ZshCommandScope::save(const std::string& target) {
+    if (mode == Mode::Persistent ||
+        (config::is_zsh_positional(target) && target.find_first_not_of('0') != std::string::npos)) {
+        return;
+    }
+    const std::string name = config::is_zsh_positional(target) ? "0" : target;
+    // Zsh restores named prefixes. A positional spelling such as 00 changes $0
+    // in this shell unless the prefix list also contains the literal name 0.
+    const bool restore = mode == Mode::External || name == target;
+    const auto previous = std::find_if(bindings.begin(), bindings.end(),
+                                       [&](const auto& item) { return item.name == name; });
+    if (previous != bindings.end()) {
+        previous->restore |= restore;
         return;
     }
     auto& vm = variables;
@@ -213,6 +224,7 @@ void VariableManager::ZshCommandScope::save(const std::string& name) {
         return;
     }
     auto& item = bindings.emplace_back(Binding{name, frame, {}});
+    item.restore = restore;
     auto& value = item.value;
     const auto copy = [&](const auto& map, auto& slot) {
         if (const auto it = map.find(name); it != map.end()) {
@@ -242,10 +254,37 @@ void VariableManager::ZshCommandScope::save(const std::string& name) {
     }
 }
 
+void VariableManager::ZshCommandScope::export_parameters() {
+    const auto export_scalar = [&](const std::string& name, size_t frame) {
+        if (frame < variables.local_variable_stack.size()) {
+            variables.mark_local_as_exported(name, frame);
+        } else {
+            cjsh_env::mark_exported(name);
+        }
+        (void)cjsh_env::set_process_env(name.c_str(), variables.export_value(name).c_str(), 1);
+    };
+    for (const auto& item : bindings) {
+        const auto& name = item.name;
+        if (variables.is_indexed_array(name) || variables.is_associative_array(name)) {
+            (void)cjsh_env::unset_process_env(name);
+        } else {
+            export_scalar(name, item.frame);
+        }
+    }
+    // Both names of a tied parameter export the scalar.
+    for (const auto& backup : ties) {
+        export_scalar(backup.tie.scalar, variables.find_local_frame(backup.tie.scalar));
+    }
+}
+
 VariableManager::ZshCommandScope::~ZshCommandScope() {
     auto& vm = variables;
     const size_t depth = vm.local_variable_stack.size();
     for (auto& tie : ties) {
+        if (mode == Mode::External) {
+            // An external command receives a copy of the entire pair.
+            tie.scalar = tie.array = true;
+        }
         vm.restore_tied_prefix(tie);
     }
     // A new tie can include two prefix names. Remove it before restoring either name.
@@ -257,6 +296,9 @@ VariableManager::ZshCommandScope::~ZshCommandScope() {
         }
     }
     for (auto& item : bindings) {
+        if (!item.restore) {
+            continue;
+        }
         const auto& name = item.name;
         auto& value = item.value;
         const size_t frame = item.frame;
@@ -414,9 +456,40 @@ void VariableManager::update_tied_scalar(const ZshTie& tie, size_t frame,
     }
 }
 
+VariableManager::IndexedArray VariableManager::zsh_arguments() const {
+    IndexedArray array;
+    long long index = 0;
+    for (const auto& value : flags::get_positional_parameters()) {
+        array.emplace_hint(array.end(), index++, value);
+    }
+    return array;
+}
+
 void VariableManager::finish_indexed_assignment(const std::string& name, size_t frame,
                                                 IndexedArray& array) {
     normalize_unique_indexed_array(name, frame, array);
+    const bool numeric = config::is_zsh_positional(name);
+    if (numeric || (config::dialect_policy().zsh_dynamic_vars && name == "argv")) {
+        std::vector<std::string> arguments;
+        for (const auto& [index, value] : array) {
+            if (index < 0 || static_cast<size_t>(index) >= ExpansionEngine::MAX_EXPANSION_SIZE ||
+                static_cast<size_t>(index) >= arguments.max_size()) {
+                throw SubscriptError("argv: array index overflow");
+            }
+            arguments.resize(static_cast<size_t>(index) + 1);
+            arguments.back() = value;
+        }
+        if (!numeric) {
+            if (frame < local_variable_stack.size()) {
+                local_variable_stack[frame].erase(name);
+                local_array_stack[frame].try_emplace(name);
+            } else {
+                unset_dynamic_scalars_.erase(name);
+            }
+        }
+        flags::set_positional_parameters(arguments);
+        return;
+    }
     if (const auto tie = zsh_tie(name, frame); tie && name == tie->array) {
         update_tied_scalar(*tie, frame, array);
     }
@@ -590,6 +663,13 @@ std::string VariableManager::zsh_parameter_type(const std::string& name) const {
     }
     if (name == "?" || name == "#" || name == "status" || name == "ARGC") {
         return "integer-readonly-special";
+    }
+    if (config::is_zsh_trace_array(name)) {
+        return "array-readonly-hide-hideval-special";
+    }
+    if (name == "zsh_eval_context" || name == "ZSH_EVAL_CONTEXT") {
+        return name == "zsh_eval_context" ? "array-readonly-tied-special"
+                                          : "scalar-readonly-tied-special";
     }
     if (name == "0") {
         return "scalar-special";

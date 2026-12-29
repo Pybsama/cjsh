@@ -102,12 +102,12 @@ bool parse_unset_target(const std::string& text, std::string& base_name, bool& h
     }
 
     std::string name = text.substr(0, left_bracket);
-    if (!is_valid_identifier(name)) {
+    if (!is_valid_identifier(name) && !config::is_zsh_positional(name)) {
         return false;
     }
 
     std::string index = text.substr(left_bracket + 1, text.length() - left_bracket - 2);
-    if (index.empty()) {
+    if (index.empty() && !config::is_zsh_mode()) {
         return false;
     }
 
@@ -372,7 +372,14 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
         std::string base_name;
         bool has_index = false;
 
+        if (config::is_zsh_positional(name)) {
+            continue;
+        }
         if (!parse_unset_target(name, base_name, has_index)) {
+            if (config::is_zsh_mode()) {
+                throw InterpreterError(name + ": invalid parameter name",
+                                       InterpreterError::Kind::InputAbort);
+            }
             if (config::is_bash_mode() && !variables_only) {
                 continue;  // The operand can name a function, so Bash reports nothing.
             }
@@ -381,6 +388,14 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
+        if (config::is_zsh_positional(base_name) && base_name != "0") {
+            continue;
+        }
+        if (config::is_zsh_mode() && has_index && name.size() == base_name.size() + 2) {
+            print_error({ErrorType::INVALID_ARGUMENT, "unset", "invalid subscript", {}});
+            success = false;
+            continue;
+        }
         if (config::is_zsh_mode() && readonly_manager_is(base_name)) {
             throw InterpreterError(base_name + ": readonly variable",
                                    InterpreterError::Kind::InputAbort);

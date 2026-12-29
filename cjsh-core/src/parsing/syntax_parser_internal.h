@@ -91,15 +91,17 @@ inline bool is_redirection_operator(std::string_view op) {
 
 // The position of '=' in NAME=value. With bash assignments, also NAME+=value and
 // NAME[subscript]=value.
-inline std::optional<size_t> assignment_equals(std::string_view text, bool allow_append) {
-    if (text.empty() || !is_valid_identifier_start(text[0])) {
+inline std::optional<size_t> assignment_equals(std::string_view text, bool allow_append,
+                                               bool zsh = false) {
+    const bool numeric = zsh && !text.empty() && is_digit(text.front());
+    if (text.empty() || (!numeric && !is_valid_identifier_start(text[0]))) {
         return std::nullopt;
     }
     size_t i = 1;
-    while (i < text.size() && is_valid_identifier_char(text[i])) {
+    while (i < text.size() && (numeric ? is_digit(text[i]) : is_valid_identifier_char(text[i]))) {
         ++i;
     }
-    if (allow_append && i < text.size() && text[i] == '[') {
+    if (!numeric && allow_append && i < text.size() && text[i] == '[') {
         int depth = 0;
         char quote = '\0';
         while (i < text.size()) {

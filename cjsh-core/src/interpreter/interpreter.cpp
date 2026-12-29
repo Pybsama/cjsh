@@ -110,7 +110,7 @@ struct ParsedAssignmentToken {
 };
 
 bool is_identifier_or_indexed_target(const std::string& lhs) {
-    if (is_valid_identifier(lhs)) {
+    if (is_valid_identifier(lhs) || config::is_zsh_positional(lhs)) {
         return true;
     }
 
@@ -297,12 +297,7 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             if (config::is_bash_mode()) {
                 list_abort_ = true;
             } else if (config::is_zsh_mode()) {
-                if (zsh_try_error_.has_value()) {
-                    status = stop_failed_expansion();
-                } else {
-                    status = cjsh_env::script_error_exit(1);
-                    abandon_line();
-                }
+                status = stop_failed_expansion();
             }
             break;
         case InterpreterError::Kind::Runtime:
@@ -497,6 +492,9 @@ int ShellScriptInterpreter::execute_function_call(
             ? function_definition->defined_source
             : (!error_source.empty() ? error_source : variable_manager.get_variable_value("0"));
     push_call_frame(function.first, call_source, ActiveLineScope::current_line());
+    const ZshEvaluation evaluation(
+        "shfunc", function.first, function_definition->defined_source,
+        function_definition->tree_line + 1 - function_definition->header_lines);
     struct PopCallFrame {
         ShellScriptInterpreter& interp;
         bool tail_exec;
@@ -554,7 +552,7 @@ int ShellScriptInterpreter::invoke_function(const std::vector<std::string>& args
 
 int ShellScriptInterpreter::assign_array_values(
     const std::string& name, const std::vector<VariableManager::ArrayElement>& elements,
-    bool append, bool force_global) {
+    bool append, bool external_prefix) {
     const int status = pending_assignment_exit_status.value_or(0);
     pending_assignment_exit_status.reset();
     const bool subscript = config::is_zsh_mode() && name.find('[') != std::string::npos;
@@ -562,13 +560,13 @@ int ShellScriptInterpreter::assign_array_values(
         (subscript &&
          !readonly_manager_can_assign(variable_manager.write_target_name(name), "assignment"))) {
         list_abort_ = list_abort_ || config::is_bash_mode();
-        return cjsh_env::readonly_assignment_exit();
+        return external_prefix ? 1 : cjsh_env::readonly_assignment_exit();
     }
-    if (!subscript && !is_valid_identifier(name)) {
+    if (!subscript && !is_valid_identifier(name) && !config::is_zsh_positional(name)) {
         throw InterpreterError(name + ": cannot assign list to array member",
                                InterpreterError::Kind::ListAbort);
     }
-    if (!variable_manager.assign_array_literal(name, elements, append, force_global)) {
+    if (!variable_manager.assign_array_literal(name, elements, append)) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "assignment",
                      "invalid array assignment for '" + name + "'",
@@ -580,7 +578,7 @@ int ShellScriptInterpreter::assign_array_values(
 
 // Apply assignment words from the syntax tree. Return -1 for an invalid assignment word.
 int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>& expanded_args,
-                                                  int default_status) {
+                                                  int default_status, bool external_prefix) {
     if (expanded_args.empty()) {
         return -1;
     }
@@ -615,7 +613,7 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
         std::string base_name = variable_manager.write_target_name(parsed.lhs);
         if (!readonly_manager_can_assign(base_name, "assignment")) {
             clear_assignment_status();
-            return cjsh_env::readonly_assignment_exit();
+            return external_prefix ? 1 : cjsh_env::readonly_assignment_exit();
         }
 
         if (!variable_manager.assign_variable(parsed.lhs, parsed.rhs, parsed.append)) {
@@ -631,6 +629,10 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
 }
 
 int ShellScriptInterpreter::dispatch_arguments(Command command) {
+    if (command.zsh_trace && !command.traced) {
+        shell->trace_command(command);
+        command.traced = true;
+    }
     auto& args = command.args;
     if (args.empty()) {
         return set_last_status(command.empty_command_status);
@@ -1190,20 +1192,41 @@ std::pair<long long, long long> zsh_word_range(std::string_view value, const std
 
 // Return zero-based, inclusive endpoints. A single subscript evaluates only once.
 std::pair<long long, long long> ShellScriptInterpreter::zsh_subscript(
-    std::string_view expr, long long size, bool assignment,
-    std::optional<std::string_view> scalar) {
+    std::string_view expr, long long size, std::string_view target,
+    std::optional<std::string_view> scalar, long long* raw_start) {
+    const bool assignment = !target.empty();
+    if (assignment && (expr == "@" || expr == "*")) {
+        return {0, size - 1};
+    }
     const auto evaluate = [&](std::string_view part) {
-        return assignment ? evaluate_value_subscript(part) : evaluate_subscript(part);
+        if (!assignment) {
+            return evaluate_subscript(part);
+        }
+        if (const auto match = zsh_write_index(target, part, size)) {
+            return *match;
+        }
+        return evaluate_value_subscript(part);
     };
     const auto first_separator = scalar ? zsh_word_separator(expr) : std::nullopt;
     const auto comma = expr.find(',');
     const auto start = evaluate(expr.substr(0, comma));
+    if (raw_start) {
+        *raw_start = start;
+    }
     auto last_part = comma == std::string_view::npos ? std::string_view{} : expr.substr(comma + 1);
     const auto last_separator = scalar ? zsh_word_separator(last_part) : std::nullopt;
     const auto end = comma == std::string_view::npos ? start : evaluate(last_part);
     const bool zero_based = shell->get_shell_option(ShellOption::KshArrays);
-    if (assignment && !zero_based && start == 0 && end == 0) {
-        throw InterpreterError("invalid subscript range", InterpreterError::Kind::Parameter);
+    if (!zero_based && start == 0 && end == 0) {
+        if (assignment && expr.substr(0, 2) == "(I") {
+            return {scalar ? size - 1 : -1, -1};
+        }
+        if (shell->get_shell_option(ShellOption::KshZeroSubscript)) {
+            return {0, 0};
+        }
+        if (assignment) {
+            throw InterpreterError("invalid subscript range", InterpreterError::Kind::InputAbort);
+        }
     }
     const auto index = [&](long long n) { return n < 0 ? size + n : n - (zero_based ? 0 : 1); };
     auto first = start == 0 && end != 0 ? 0 : index(start);
@@ -1492,7 +1515,9 @@ std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
         return std::nullopt;
     }
     const auto& body = it->second->tree_list->items.front().and_or.pipelines.front().commands;
-    return syntax::print_function(name, body.front(), *it->second->tree_source, it->second->traced);
+    return syntax::print_function(
+        config::is_zsh_mode() ? cjsh_env::quote_reusable_value(name) : name, body.front(),
+        *it->second->tree_source, it->second->traced);
 }
 
 bool ShellScriptInterpreter::is_local_variable(const std::string& name) const {

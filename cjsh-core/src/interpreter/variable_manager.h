@@ -204,12 +204,21 @@ class VariableManager {
     // A builtin can change the type, scope or export of a temporary Zsh parameter.
     class ZshCommandScope {
        public:
-        explicit ZshCommandScope(VariableManager& owner) : variables(owner) {
+        enum class Mode : std::uint8_t {
+            Temporary,
+            External,
+            Persistent
+        };
+        ZshCommandScope(VariableManager& owner, Mode mode) : variables(owner), mode(mode) {
         }
         ~ZshCommandScope();
         ZshCommandScope(const ZshCommandScope&) = delete;
         ZshCommandScope& operator=(const ZshCommandScope&) = delete;
-        void save(const std::string& name);
+        void save(const std::string& target);
+        void export_parameters();
+        bool is_external() const {
+            return mode == Mode::External;
+        }
         std::string trace;
 
        private:
@@ -219,8 +228,10 @@ class VariableManager {
             DialectBinding value;
             bool had_scalar = false;
             bool saved_environment = false;
+            bool restore = true;
         };
         VariableManager& variables;
+        Mode mode;
         std::vector<Binding> bindings;
         std::vector<TiedPrefix> ties;
     };
@@ -358,6 +369,7 @@ class VariableManager {
     void export_shadowed_tie(const ZshTie& tie, size_t frame, const IndexedArray& array) const;
     std::optional<std::string>* hidden_export(const std::string& name, size_t frame);
     void update_tied_scalar(const ZshTie& tie, size_t frame, const IndexedArray& array);
+    IndexedArray zsh_arguments() const;
     void finish_indexed_assignment(const std::string& name, size_t frame, IndexedArray& array);
     void assign_zsh_tie(const ZshTie& tie, size_t frame, const std::string& name,
                         const std::string& value, bool append);
@@ -482,7 +494,8 @@ class VariableManager {
                                     const std::string& value, bool append, bool local_scope,
                                     bool expand_subscript = true);
     bool assign_zsh_range(const std::string& name, std::string_view subscript,
-                          const std::vector<ArrayElement>& elements, bool append, bool local_scope);
+                          const std::vector<ArrayElement>& elements, bool append, bool local_scope,
+                          bool unset = false);
     void assign_indexed_elements(const std::string& name, size_t frame, IndexedArray& array,
                                  const std::vector<ArrayElement>& elements);
     void normalize_unique_indexed_array(const std::string& name, size_t frame,

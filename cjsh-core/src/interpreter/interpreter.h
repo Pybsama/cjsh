@@ -183,8 +183,8 @@ class ShellScriptInterpreter {
     long long evaluate_subscript(std::string_view expr);
     long long evaluate_value_subscript(std::string_view expr);
     std::pair<long long, long long> zsh_subscript(
-        std::string_view expr, long long size, bool assignment,
-        std::optional<std::string_view> scalar = std::nullopt);
+        std::string_view expr, long long size, std::string_view target = {},
+        std::optional<std::string_view> scalar = std::nullopt, long long* raw_start = nullptr);
     // Report an error of a command and return its status.
     int handle_runtime_exception(const std::runtime_error& error);
 
@@ -310,9 +310,9 @@ class ShellScriptInterpreter {
                               std::vector<std::string> parameters);
     int assign_array_values(const std::string& name,
                             const std::vector<VariableManager::ArrayElement>& elements, bool append,
-                            bool force_global = false);
-    int handle_env_assignment(const std::vector<std::string>& expanded_args,
-                              int default_status = 0);
+                            bool external_prefix = false);
+    int handle_env_assignment(const std::vector<std::string>& expanded_args, int default_status = 0,
+                              bool external_prefix = false);
     int dispatch_arguments(Command command);
     int execute_nofork_substitution(const syntax::WordPart::Substitution& substitution,
                                     cjsh::FunctionRef<int()> run_list, std::string& value);
@@ -342,9 +342,10 @@ class ShellScriptInterpreter {
         Words,
         Assignments
     };
+    std::optional<long long> zsh_write_index(std::string_view name, std::string_view key,
+                                             long long size) const;
     void expand_arguments(const syntax::Command& command, std::string_view source,
-                          Command& prepared, ArgumentPhase phase = ArgumentPhase::All,
-                          std::string_view prefix_trace = {});
+                          Command& prepared, ArgumentPhase phase = ArgumentPhase::All);
     ProcessSubstitution prepare_process_substitution(const syntax::WordPart& part,
                                                      std::string_view source);
 

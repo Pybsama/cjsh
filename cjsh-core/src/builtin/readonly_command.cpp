@@ -62,7 +62,8 @@ struct ReadonlyFunctionState {
 bool is_builtin_readonly_var(const std::string& name) {
     if (name.size() == 1) {
         const unsigned char c = static_cast<unsigned char>(name[0]);
-        return (c >= '0' && c <= '9') || parameter_utils::is_special_parameter_char(name[0]);
+        return (c >= '0' && c <= '9' && !config::is_zsh_mode()) ||
+               parameter_utils::is_special_parameter_char(name[0]);
     }
     if (config::is_posix_mode()) {
         return false;

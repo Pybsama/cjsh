@@ -35,6 +35,7 @@
 #include <cwchar>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -43,6 +44,7 @@
 #include <vector>
 
 #include "builtin.h"
+#include "command_command.h"
 #include "declare_command.h"
 #include "error_out.h"
 #include "expansion_engine.h"
@@ -1368,7 +1370,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
 
 void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                                               std::string_view source, Command& prepared,
-                                              ArgumentPhase phase, std::string_view prefix_trace) {
+                                              ArgumentPhase phase) {
     const auto emit_assignment = [&](const syntax::Word& word, size_t prefix) {
         const size_t value_begin = word.span.begin + prefix;
         std::string value = syntax::join_word_prefix(word, source, value_begin);
@@ -1390,6 +1392,10 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         prepared.args.push_back(std::move(value));
     };
     prepared.args.reserve(command.assignments.size() + command.words.size());
+    if ((phase == ArgumentPhase::Words || !command.redirections.empty()) && config::is_zsh_mode() &&
+        traces() && !prepared.zsh_trace) {
+        prepared.zsh_trace = std::make_shared<Command::ZshTrace>();
+    }
     // POSIX expands the command words before the assignment words (XCU 2.9.1).
     const bool words_first =
         config::is_posix_mode() && !command.assignments.empty() && !command.words.empty();
@@ -1618,28 +1624,11 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 expand_command_word(word, source, prepared.args, &prepared.process_substitutions);
             }
         } catch (InterpreterError& error) {
+            // Zsh expands filenames in the child when it runs an external command.
             if (config::dialect_policy().zsh_globbing &&
-                error.kind == InterpreterError::Kind::GlobNoMatch && !needs_name) {
-                // Zsh expands filenames in the child when it runs an external command.
-                const auto& name = prepared.args[first];
-                bool external = !has_function(name) &&
-                                !shell->get_builtins()->is_builtin_or_runtime_command(name);
-                if (name == "command" && !has_function(name)) {
-                    external = true;
-                    for (size_t i = first + 1; i < operand_index; ++i) {
-                        const auto& option = prepared.args[i];
-                        if (option.size() < 2 || option.front() != '-' || option == "--") {
-                            break;
-                        }
-                        if (option.find_first_of("vV") != std::string::npos) {
-                            external = false;
-                            break;
-                        }
-                    }
-                }
-                if (external) {
-                    error.kind = InterpreterError::Kind::Command;
-                }
+                error.kind == InterpreterError::Kind::GlobNoMatch && !needs_name &&
+                zsh_prefix_failure_is_local(zsh_prefix_scope(*shell, prepared.args, first))) {
+                error.kind = InterpreterError::Kind::Command;
             }
             throw;
         }
@@ -1679,12 +1668,12 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
 
     if (!declaration_trace.empty()) {
         trace_words();
-        if (!prefix_trace.empty()) {
-            declaration_trace.insert(0, prompt::render_trace_prompt());
-            declaration_trace.insert(0, prefix_trace);
+        if (prepared.zsh_trace) {
+            prepared.zsh_trace->declaration = std::move(declaration_trace);
+        } else {
+            prompt::write_trace_line(declaration_trace);
+            prepared.traced = true;
         }
-        prompt::write_trace_line(declaration_trace);
-        prepared.traced = true;
     }
     // A literal assignment ends the function name list. Quoted or expanded
     // arguments that contain '=' still name functions.
@@ -1703,7 +1692,10 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         prepared.original_text =
             source.substr(command.span.begin, command.span.end - command.span.begin);
         prepared.tree_action = [args = std::move(args), arrays = std::move(declaration_arrays),
-                                first_assignment] {
+                                first_assignment](Command& expanded) {
+            if (expanded.zsh_trace) {
+                shell->trace_command(expanded);
+            }
             return declare_command(args, shell.get(), arrays, first_assignment);
         };
     }

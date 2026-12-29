@@ -82,6 +82,7 @@ struct ShellScriptInterpreter::ArrayFields {
     bool nested = false;
     bool indirect_value = false;
     bool parameter_type = false;
+    bool implicit_element = false;
     bool unquote = false;
 };
 
@@ -329,11 +330,31 @@ inline constexpr std::string_view kZshPatternCharacters = "*?[]()|\\#~^<>";
 std::string expand_zsh_associative_key(std::string_view source_key, std::string expanded_key);
 std::string_view zsh_search_flags(std::string_view key);
 std::vector<std::string> zsh_search(const VariableManager& variables, const PatternMatcher& matcher,
-                                    const ArrayFields& array, std::string_view key);
+                                    const ArrayFields& array, std::string_view key,
+                                    std::optional<size_t>* position = nullptr);
 bool is_zsh_modifier(std::string_view operation);
 std::string zsh_modifiers(std::string value, std::string_view modifiers);
 void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associative);
 void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values, bool quoted);
+
+// The terminator of a list item that runs in the background: &, &^, or &^!.
+inline std::string_view background_terminator(const syntax::ListItem& item,
+                                              std::string_view source) {
+    if (item.span.end <= item.and_or.span.end) {
+        return {};
+    }
+    std::string_view rest =
+        source.substr(item.and_or.span.end, item.span.end - item.and_or.span.end);
+    if (rest.find('&') == std::string_view::npos) {
+        return {};
+    }
+    for (const std::string_view op : {"&^!", "&^", "&"}) {
+        if (rest.find(op) != std::string_view::npos) {
+            return op;
+        }
+    }
+    return {};
+}
 
 }  // namespace cjsh::tree_detail
 

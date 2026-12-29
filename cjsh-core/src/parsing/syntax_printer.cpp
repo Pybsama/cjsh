@@ -352,7 +352,9 @@ class Printer {
                     command(value.children.front());
                     words(value.words);
                 } else {
-                    out_ += "function ";
+                    if (!zsh_) {
+                        out_ += "function ";
+                    }
                     function(value.name, value.children.front());
                 }
                 break;
