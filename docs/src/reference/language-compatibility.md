@@ -847,7 +847,7 @@ For filename generation, use `BAD_PATTERN`, `CASE_GLOB`, `EXTENDED_GLOB`, `GLOB`
 
 Use `cjsh --dialect bash script` for experimental support for GNU Bash 5.3 scripts.
 
-The `bash` dialect disables automatic and smart `cd`, extension dispatch, `huponexit`, and `extglob` by default.
+The `bash` dialect disables automatic and smart `cd`, `huponexit`, and `extglob` by default.
 It also disables alias expansion by default in scripts. Only POSIX mode sets `POSIXLY_CORRECT`.
 
 `PIPESTATUS` holds an indexed array in `bash` and a space-separated string in `cjsh`.

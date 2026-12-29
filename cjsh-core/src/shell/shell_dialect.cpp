@@ -54,7 +54,7 @@ std::atomic<ShellDialect> session_dialect{ShellDialect::Cjsh};
 
 namespace {
 std::atomic<ShellDialect> pre_posix_dialect{ShellDialect::Cjsh};
-std::array<bool, 6> saved_native_settings{};
+std::array<bool, 5> saved_native_settings{};
 bool saved_extglob = false;
 
 using SavedBinding = std::shared_ptr<VariableManager::DialectBinding>;
@@ -83,8 +83,8 @@ DialectSelection new_selection(ShellDialect dialect, bool stamp, bool capture) {
 struct DialectFrame {
     ShellDialect previous_dialect = ShellDialect::Cjsh;
     ShellDialect previous_pre_posix = ShellDialect::Cjsh;
-    std::array<bool, 6> previous_posix_settings{};
-    std::array<bool, 6> previous_saved_native_settings{};
+    std::array<bool, 5> previous_posix_settings{};
+    std::array<bool, 5> previous_saved_native_settings{};
     bool previous_saved_extglob = false;
     SavedBinding previous_saved_posixly_correct;
     std::optional<Shell::OptionSnapshot> previous_options;
@@ -99,12 +99,8 @@ std::vector<DialectFrame>& dialect_stack() {
     return stack;
 }
 
-std::array<bool*, 6> posix_settings() {
-    return {&extglob_enabled,
-            &script_extension_interpreter_enabled,
-            &source_enabled,
-            &show_title_line,
-            &error_suggestions_enabled,
+std::array<bool*, 5> posix_settings() {
+    return {&extglob_enabled, &source_enabled, &show_title_line, &error_suggestions_enabled,
             &history_expansion_enabled};
 }
 
@@ -112,7 +108,6 @@ void enforce_mode_invariants() {
     if (config::secure_mode) {
         config::smart_cd_override = false;
         config::history_expansion_enabled = false;
-        config::script_extension_interpreter_enabled = false;
     }
     if (config::minimal_mode) {
         config::source_enabled = false;

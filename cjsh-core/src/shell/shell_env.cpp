@@ -129,7 +129,6 @@ bool newline_after_execution = false;
 bool suppress_sh_warning = false;
 bool status_line_enabled = true;
 bool status_reporting_enabled = true;
-bool script_extension_interpreter_enabled = false;
 bool error_suggestions_enabled = true;
 bool prompt_vars_enabled = true;
 long idle_timeout_seconds = 0;

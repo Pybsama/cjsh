@@ -4355,6 +4355,11 @@ static bool test_builtin_docs() {
                 test_name, "cjsh doc should include --no-history option");
     EXPECT_TRUE(has_entry(cjsh_doc, "--no-agent", builtin_completions::EntryKind::Option),
                 test_name, "cjsh doc should include --no-agent option");
+    for (const auto* flag :
+         {"--script-extension-interpreter", "--no-script-extension-interpreter"}) {
+        EXPECT_TRUE(!has_entry(cjsh_doc, flag, builtin_completions::EntryKind::Option), test_name,
+                    "cjsh completions must omit the removed interpreter flags");
+    }
 
     const auto* hook_doc = builtin_completions::lookup_builtin_command_doc("hook");
     EXPECT_TRUE(hook_doc != nullptr, test_name, "hook doc should exist");
