@@ -542,15 +542,22 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             if (c == '\0' && !config::is_zsh_mode()) {
                 continue;
             }
-            input += c;
-            if (!escaped && !options.raw_mode && c == '\\') {
+            const bool mid_char = count_chars && std::mbsinit(&state) == 0;
+            if (!escaped && !options.raw_mode && c == '\\' && !mid_char) {
+                input += c;
                 escaped = true;
                 continue;
             }
+            if (!escaped && !options.raw_mode && c == '\\' && mid_char) {
+                // Keep a backslash that ends an invalid multibyte sequence literal during unescape.
+                input += '\\';
+            }
+            input += c;
             if (remaining > 0 && (!escaped || c != '\n')) {
                 if (count_chars) {
                     const size_t used = std::mbrlen(&c, 1, &state);
                     if (used == static_cast<size_t>(-2)) {
+                        escaped = false;
                         continue;
                     }
                     if (used == static_cast<size_t>(-1)) {
