@@ -130,9 +130,9 @@ COMMAND_PLAN = [
         "description": "Traverse directories using subshells or directory stack",
     },
 ]
-BASELINE_SHELLS = ["cjsh", "bash", "zsh", "ksh", "fish", "nu", "osh", "yash", "dash", "elvish", "ion", "shed"]
+BASELINE_SHELLS = ["cjsh", "bash", "zsh", "fish", "nu", "osh", "yash", "elvish", "ion", "shed"]
 CJSH_BINARY = "./build/release/cjsh"
-CJSH_DIALECTS = ["cjsh", "posix", "bash", "dash", "ksh93", "zsh"]
+CJSH_DIALECTS = ["cjsh", "posix", "bash", "zsh"]
 
 NATIVE = "./cjsh --dialect cjsh"
 
@@ -273,9 +273,7 @@ def get_shell_command(shell: str, command_key: str) -> Optional[str]:
     if shell.startswith("./cjsh --dialect "):
         dialect_args = shell.removeprefix("./cjsh ")
         # This script uses [[ and local. Its reference shells are Bash and Zsh.
-        if command_key == "vampire_numbers" and dialect_args in {
-            "--dialect posix", "--dialect dash", "--dialect ksh93"
-        }:
+        if command_key == "vampire_numbers" and dialect_args == "--dialect posix":
             return None
         if command_key == "prime_sieve" and dialect_args == "--dialect zsh":
             dialect_args += " -O shwordsplit"

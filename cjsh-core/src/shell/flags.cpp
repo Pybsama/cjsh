@@ -252,7 +252,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 for (std::size_t j = 1; j < arg.size(); ++j) {
                     const char flag = arg[j];
                     const bool zsh = selected_dialect == config::ShellDialect::Zsh;
-                    const bool ksh = selected_dialect == config::ShellDialect::Ksh93;
+
                     const auto mapped = zsh ? zsh_option(flag) : std::nullopt;
                     if (mapped) {
                         add_option(mapped->option, enable != mapped->inverted);
@@ -303,8 +303,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                                 value = enable != entry->inverted;
                             }
                         } else {
-                            option = ksh ? parse_ksh_option(operand, value)
-                                         : parse_shell_option(operand);
+                            option = parse_shell_option(operand);
                         }
                         if (!option) {
                             parse_error({ErrorType::INVALID_ARGUMENT,
@@ -335,8 +334,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                         } else {
                             config::login_mode = true;
                         }
-                    } else if (auto option = parse_shell_option_short(flag);
-                               option && (!ksh || flag != 'T')) {
+                    } else if (auto option = parse_shell_option_short(flag); option) {
                         add_option(*option, enable);
                     } else if (flag == 'L') {
                         config::show_title_line = !enable;
@@ -413,7 +411,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                     parse_error({ErrorType::INVALID_ARGUMENT,
                                  "startup",
                                  "invalid dialect: " + std::string(optarg),
-                                 {"Use cjsh, posix, sh, bash, dash, ksh93, or zsh"}});
+                                 {"Use cjsh, posix, sh, bash, or zsh"}});
                     result.should_exit = true;
                     result.exit_code = 2;
                     return result;
@@ -546,7 +544,6 @@ ParseResult parse_arguments(int argc, char* argv[]) {
     }
 
     config::commands_from_stdin = !config::execute_command && !result.script_file;
-    config::command_has_argv0 = config::execute_command && result.script_file.has_value();
 
     // --secure wins over options in any order: no history expansion and no
     // interpreter chosen from a file extension.
@@ -642,13 +639,7 @@ void compact_positional_parameters() {
 
 }  // namespace
 
-GetoptsPosition& dash_getopts() {
-    static GetoptsPosition position;
-    return position;
-}
-
 void set_positional_parameters(const std::vector<std::string>& params) {
-    dash_getopts() = {};
     positional_parameters = params;
     positional_offset = 0;
     positional_assigned = true;
@@ -669,8 +660,7 @@ ScopedParameterZero::~ScopedParameterZero() {
 ScopedPositionalParameters::ScopedPositionalParameters(std::vector<std::string> params)
     : saved_(std::move(params)),
       saved_offset_(positional_offset),
-      saved_assigned_(positional_assigned),
-      saved_getopts_(std::exchange(dash_getopts(), {})) {
+      saved_assigned_(positional_assigned) {
     positional_parameters.swap(saved_);
     positional_offset = 0;
     positional_assigned = false;
@@ -688,16 +678,14 @@ ScopedPositionalParameters::~ScopedPositionalParameters() {
     positional_parameters.swap(saved_);
     positional_offset = saved_offset_;
     positional_assigned = saved_assigned_;
-    dash_getopts() = saved_getopts_;
 }
 
-// Reject invalid counts before changing either the arguments or the getopts cursor.
+// Reject invalid counts before changing the arguments.
 int shift_positional_parameters(size_t count, bool from_end) {
     const size_t available = get_positional_parameter_count();
     if (count > available) {
         return 1;
     }
-    dash_getopts() = {};
     if (count == available) {
         positional_parameters.clear();
         positional_offset = 0;

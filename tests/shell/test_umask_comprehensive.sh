@@ -205,7 +205,7 @@ else
     fail_test "umask should reject empty argument"
 fi
 
-# A clause may chain operators, and each keeps the clause's who (bash and dash agree).
+# A clause may chain operators, and each keeps the clause's who.
 OUT=$("$CJSH_PATH" -c "umask 077; umask u=r+w; umask; umask 000; umask a=rx,u+w; umask" 2>&1)
 if [ "$OUT" = "0177
 0022" ]; then

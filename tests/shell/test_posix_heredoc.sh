@@ -354,7 +354,7 @@ else
     fail "Expected '256', got '$result'"
 fi
 
-# bash 5.3 and dash use a body that ends at the end of the input.
+# Bash 5.3 uses a body that ends at the end of the input.
 log_test "Here-document without its delimiter"
 output=$("$SHELL_TO_TEST" -c 'cat << EOF
 missing delimiter' 2>/dev/null)

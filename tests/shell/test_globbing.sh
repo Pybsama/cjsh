@@ -183,7 +183,7 @@ for dialect in "" --posix "--dialect bash"; do
 done
 
 # A match keeps the text of the pattern. The last component needs no search permission for its
-# directory, as in bash and dash.
+# directory.
 PATH_TMP=$(mktemp -d)
 mkdir -p "$PATH_TMP/foo/dir" "$PATH_TMP/foo/closed" "$PATH_TMP/sp ace" "$PATH_TMP/a/b/c"
 touch "$PATH_TMP/foo/dir/file" "$PATH_TMP/foo/closed/file" "$PATH_TMP/sp ace/xy" \
@@ -226,6 +226,61 @@ check_path "globstar matches a linked directory only after a directory prefix" \
     "a/b/c/f a/b/f a/f a/lb/f | a/b/c/f a/b/f a/f" \
     'shopt -s globstar; echo a/**/f "|" **/f' "bash native"
 rm -rf "$PATH_TMP"
+
+LOOP_TMP=$(mktemp -d)
+mkdir -p "$LOOP_TMP/sub"
+touch "$LOOP_TMP/root.txt" "$LOOP_TMP/sub/leaf.txt"
+ln -s .. "$LOOP_TMP/sub/up"
+ln -s . "$LOOP_TMP/self"
+check_symlink_glob() {
+    dialect=$1
+    pattern=$2
+    expected=$3
+    case $dialect in
+        native)
+            OUT=$(cd "$LOOP_TMP" && LC_ALL=C perl -e 'alarm 5; exec @ARGV' \
+                "$CJSH_PATH" --no-config -c "shopt -s globstar; printf '%s\n' $pattern" 2>&1)
+            ;;
+        bash)
+            OUT=$(cd "$LOOP_TMP" && LC_ALL=C perl -e 'alarm 5; exec @ARGV' \
+                "$CJSH_PATH" --no-config --dialect bash -c "shopt -s globstar; printf '%s\n' $pattern" 2>&1)
+            ;;
+        zsh)
+            OUT=$(cd "$LOOP_TMP" && LC_ALL=C perl -e 'alarm 5; exec @ARGV' \
+                "$CJSH_PATH" --no-config --dialect zsh -c "printf '%s\n' $pattern" 2>&1)
+            ;;
+    esac
+    STATUS=$?
+    if [ "$STATUS" -eq 0 ] && [ "$OUT" = "$expected" ]; then
+        pass_test "globstar symlink loop $pattern ($dialect)"
+    else
+        fail_test "globstar symlink loop $pattern ($dialect): status $STATUS got '$OUT'"
+    fi
+}
+for dialect in native bash; do
+    check_symlink_glob "$dialect" '**' 'root.txt
+self
+sub
+sub/leaf.txt
+sub/up'
+    check_symlink_glob "$dialect" '**/leaf.txt' 'sub/leaf.txt'
+    check_symlink_glob "$dialect" '**/' 'self/
+sub/
+sub/up/'
+    check_symlink_glob "$dialect" 'sub/**' 'sub/
+sub/leaf.txt
+sub/up'
+done
+check_symlink_glob zsh '**/*' 'root.txt
+self
+sub
+sub/leaf.txt
+sub/up'
+check_symlink_glob zsh '**/leaf.txt' 'sub/leaf.txt'
+check_symlink_glob zsh '**/' 'sub/'
+check_symlink_glob zsh 'sub/**/*' 'sub/leaf.txt
+sub/up'
+rm -rf "$LOOP_TMP"
 
 echo ""
 echo "Globbing Tests Summary:"

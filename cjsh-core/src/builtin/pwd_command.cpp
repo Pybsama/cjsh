@@ -49,7 +49,7 @@
 
 namespace {
 
-// The directory that cd keeps comes first, as in Bash and dash. An assignment to PWD
+// The directory that cd keeps comes first, as in Bash. An assignment to PWD
 // does not change the answer.
 std::optional<std::string> logical_getcwd() {
     if (shell != nullptr && shell->get_builtins() != nullptr) {
@@ -142,7 +142,7 @@ int pwd_command(const std::vector<std::string>& args) {
     }
 
     const int saved_errno = errno != 0 ? errno : ENOENT;
-    if (logical && (!config::is_posix_mode() || config::is_dash_mode())) {
+    if (logical && !config::is_posix_mode()) {
         if (shell != nullptr && shell->get_builtins() != nullptr) {
             const std::string tracked = shell->get_builtins()->get_current_directory();
             if (!tracked.empty()) {

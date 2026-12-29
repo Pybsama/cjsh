@@ -100,7 +100,7 @@ int try_exec(const std::vector<std::string>& launch_args, const ExecOptions& opt
 }
 
 int try_substitution_exec(const std::vector<std::string>& launch_args, const ExecOptions& options) {
-    // Keep the worker in the caller's group to relay terminal signals after exec.
+    // The worker relays signals to a separate process group when there is no terminal.
     int result_pipe[2]{};
     if (cjsh_filesystem::create_pipe_cloexec(result_pipe).is_error()) {
         return errno;
@@ -146,9 +146,11 @@ int exec_replacing_shell(const std::vector<std::string>& exec_args, const ExecOp
     const auto interpreter_args = script_dispatch::build_extension_interpreter_args(exec_args);
     const auto& launch_args = interpreter_args ? *interpreter_args : exec_args;
     completion_history::apply_file_limit_at_exit();
-    const int saved_errno = SignalHandler::owns_substitution_group()
-                                ? try_substitution_exec(launch_args, options)
-                                : try_exec(launch_args, options);
+    // A terminal already signals the whole foreground group. Preserve the parent PID on exec.
+    const bool relay =
+        SignalHandler::owns_substitution_group() && !SignalHandler::has_controlling_terminal();
+    const int saved_errno =
+        relay ? try_substitution_exec(launch_args, options) : try_exec(launch_args, options);
     // As in bash, a script whose interpreter does not exist is found but cannot start.
     const bool bad_interpreter =
         !config::is_posix_mode() && saved_errno == ENOENT &&
@@ -179,15 +181,14 @@ int exec_command(const std::vector<std::string>& args) {
     ExecOptions options;
     size_t first = 1;
     std::vector<BuiltinParsedShortOption> parsed_options;
-    if (!config::is_dash_mode() && !builtin_parse_short_options_ex(
-                                       args, first, "exec",
-                                       [](char option) {
-                                           return !config::is_posix_mode() &&
-                                                  (option == 'a' || option == 'c' ||
-                                                   (option == 'l' && !config::is_ksh_mode()));
-                                       },
-                                       [](char option) { return option == 'a'; }, parsed_options)) {
-        if (config::is_zsh_mode() || (config::is_ksh_mode() && special_builtin_error_is_fatal())) {
+    if (!builtin_parse_short_options_ex(
+            args, first, "exec",
+            [](char option) {
+                return !config::is_posix_mode() &&
+                       (option == 'a' || option == 'c' || (option == 'l'));
+            },
+            [](char option) { return option == 'a'; }, parsed_options)) {
+        if (config::is_zsh_mode()) {
             return cjsh_env::script_error_exit(config::is_zsh_mode() ? 1 : 2);
         }
         return posix_special_builtin_error(2);

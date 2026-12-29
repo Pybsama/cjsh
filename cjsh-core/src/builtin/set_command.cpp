@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -41,6 +42,7 @@
 #include <string_view>
 #include <vector>
 
+#include "declare_command.h"
 #include "error_out.h"
 #include "flags.h"
 #include "interpreter.h"
@@ -78,33 +80,17 @@ void print_option_status(Shell* shell, bool reusable = false) {
     std::map<std::string_view, bool> options{
         {"posix", config::shell_dialect() == config::ShellDialect::Posix}};
     for (const auto& opt : get_shell_option_descriptors()) {
-        if (opt.shopt ||
-            (config::is_dash_mode() &&
-             (opt.option == ShellOption::Hashall || opt.option == ShellOption::Functrace)) ||
-            (config::is_ksh_mode() && opt.option == ShellOption::Errtrace) ||
-            (config::is_posix_mode() &&
-             (opt.option == ShellOption::BraceExpand || opt.option == ShellOption::HistExpand ||
-              opt.option == ShellOption::Errtrace))) {
+        if (opt.shopt || (config::is_posix_mode() && (opt.option == ShellOption::BraceExpand ||
+                                                      opt.option == ShellOption::HistExpand ||
+                                                      opt.option == ShellOption::Errtrace))) {
             continue;
         }
-        if (config::is_ksh_mode() &&
-            (opt.option == ShellOption::Noglob || opt.option == ShellOption::Noexec ||
-             opt.option == ShellOption::Noclobber || opt.option == ShellOption::Nounset)) {
-            options.emplace(std::string_view(opt.name).substr(2),
-                            !shell->get_shell_option(opt.option));
-        } else {
-            options.emplace(opt.name, shell->get_shell_option(opt.option));
-        }
+        options.emplace(opt.name, shell->get_shell_option(opt.option));
     }
-    if (!reusable && config::is_ksh_mode()) {
-        std::cout << "Current option settings\n";
-    }
+
     for (const auto& [name, enabled] : options) {
         if (reusable) {
             std::cout << "set " << (enabled ? "-o " : "+o ") << name << '\n';
-        } else if (config::is_ksh_mode()) {
-            std::cout << name << std::string(25 - std::min(name.size(), size_t{24}), ' ')
-                      << (enabled ? "on" : "off") << '\n';
         } else {
             std::cout << pad_option_name(std::string(name)) << '\t' << (enabled ? "on" : "off")
                       << '\n';
@@ -129,12 +115,9 @@ bool add_short_flag(char flag, bool enable, Shell* shell, OptionChanges& changes
             return true;
         }
     }
-    if ((config::is_ksh_mode() && (flag == 'T' || flag == 'E')) ||
-        (config::is_dash_mode() && flag == 'T')) {
-        return false;
-    }
+
     auto option = parse_shell_option_short(flag);
-    if (!option.has_value() || (config::is_dash_mode() && *option == ShellOption::Hashall)) {
+    if (!option.has_value()) {
         return false;
     }
     if (config::is_posix_mode() &&
@@ -202,10 +185,8 @@ bool handle_named_option(const std::string& raw_option, bool enable, Shell* shel
         });
         return true;
     }
-    const auto option = config::is_ksh_mode() ? parse_ksh_option(normalized_key, enable)
-                                              : parse_shell_option(normalized_key);
-    if (option && (!config::is_dash_mode() ||
-                   (*option != ShellOption::Hashall && *option != ShellOption::Functrace))) {
+    const auto option = parse_shell_option(normalized_key);
+    if (option) {
         changes.emplace_back([shell, option, enable] { shell->set_shell_option(*option, enable); });
         return true;
     }
@@ -250,10 +231,8 @@ int report_invalid_option(const std::string& context) {
         throw InterpreterError(message, InterpreterError::Kind::InputAbort);
     }
     print_error({ErrorType::INVALID_ARGUMENT, "set", message, {}});
-    if (config::is_ksh_mode()) {
-        return special_builtin_error_is_fatal() ? cjsh_env::script_error_exit(2) : 2;
-    }
-    // An invalid option is a usage error in Bash and dash. Native mode keeps status 1.
+
+    // An invalid option is a usage error in Bash. Native mode keeps status 1.
     return config::is_bash_mode() || config::is_posix_mode() ? 2 : 1;
 }
 
@@ -299,30 +278,25 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    if ((config::is_ksh_mode() || config::is_zsh_mode()) && args.size() > 1 && args[1] == "-A") {
-        if (args.size() < 3 || !is_valid_identifier(args[2])) {
-            print_error(
-                {ErrorType::INVALID_ARGUMENT, "set", "expected an array name after -A", {}});
-            return 2;
+    const bool zsh = config::is_zsh_mode();
+    const bool names_only = zsh && args.size() == 2 && args[1] == "+";
+    if (args.size() == 1 || names_only) {
+        if (names_only) {
+            flags::set_positional_parameters({});
         }
-        if (!readonly_manager_can_assign(args[2], "set")) {
-            return 1;
-        }
-        auto first = args.begin() + 3;
-        if (config::is_ksh_mode() && first != args.end() && *first == "--") {
-            ++first;
-        }
-        auto& variables = shell->get_interpreter()->get_variable_manager();
-        const bool assigned = variables.set_indexed_array_elements(args[2], {first, args.end()});
-        return assigned || (config::is_zsh_mode() && shell->get_interpreter()->line_stopped()) ? 0
-                                                                                               : 1;
-    }
-    if (args.size() == 1) {
         auto& manager = shell->get_interpreter()->get_variable_manager();
         auto names = manager.get_variable_names();
         std::sort(names.begin(), names.end());
         for (const auto& name : names) {
             if (!cjsh_env::is_valid_env_name(name)) {
+                continue;
+            }
+            if (zsh) {
+                if (names_only) {
+                    std::cout << name << '\n';
+                } else {
+                    print_zsh_value(name, manager);
+                }
                 continue;
             }
             if (manager.is_nameref(name)) {
@@ -364,6 +338,9 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
+    std::string array;
+    bool keep_tail = false;
+    int sort_order = 0;
     bool parsing_options = true;
     bool positional_specified = false;
     std::vector<std::string> positional_params;
@@ -398,9 +375,6 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
             }
             auto requested_option = parse_shell_option(normalized_key);
             if (requested_option.has_value() && option_is_non_posix(*requested_option)) {
-                if (config::is_dash_mode()) {
-                    return report_invalid_option(option_name);
-                }
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "set",
                              "option '" + option_name + "' is not available in POSIX mode",
@@ -434,16 +408,16 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                 positional_specified = true;
                 continue;
             }
-            if (arg == "-" || (arg == "+" && (config::is_zsh_mode() || config::is_ksh_mode()))) {
+            if (arg == "-" || (arg == "+" && config::is_zsh_mode())) {
                 if (arg == "-" && !config::is_zsh_mode()) {
                     (void)add_short_flag('x', false, shell, changes);
                     (void)add_short_flag('v', false, shell, changes);
                 }
                 parsing_options = false;
-                positional_specified = (config::is_zsh_mode() && arg == "-") || i + 1 < args.size();
+                positional_specified = zsh || i + 1 < args.size();
                 continue;
             }
-            // A lone '+' is ignored as an empty option flag (POSIX/Bash/Dash).
+            // A lone '+' is ignored as an empty option flag (POSIX/Bash).
             if (arg == "+") {
                 continue;
             }
@@ -474,8 +448,29 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                     continue;
                 }
                 // each o in a flag cluster takes the next argument as an option name.
-                for (char flag : arg.substr(1)) {
-                    if (flag != 'o') {
+                for (size_t j = 1; j < arg.size(); ++j) {
+                    const char flag = arg[j];
+                    if (zsh && flag == 's') {
+                        sort_order = enable ? 1 : -1;
+                    } else if (zsh && flag == 'A') {
+                        array = arg.substr(j + 1);
+                        if (array.empty() && i + 1 < args.size()) {
+                            array = args[++i];
+                        }
+                        if (!is_valid_identifier(array)) {
+                            print_error({ErrorType::INVALID_ARGUMENT,
+                                         "set",
+                                         "expected an array name after -A",
+                                         {}});
+                            return 2;
+                        }
+                        if (!readonly_manager_can_assign(array, "set")) {
+                            return 1;
+                        }
+                        keep_tail = !enable;
+                        parsing_options = false;
+                        break;
+                    } else if (flag != 'o') {
                         if (!add_short_flag(flag, enable, shell, changes)) {
                             return report_invalid_option(std::string(1, arg[0]) + flag);
                         }
@@ -500,6 +495,24 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     apply_changes();
+    if (sort_order != 0) {
+        std::stable_sort(positional_params.begin(), positional_params.end(),
+                         [sort_order](const auto& left, const auto& right) {
+                             const int order = std::strcoll(left.c_str(), right.c_str());
+                             return sort_order > 0 ? order < 0 : order > 0;
+                         });
+    }
+    if (!array.empty()) {
+        auto& variables = shell->get_interpreter()->get_variable_manager();
+        if (keep_tail) {
+            const auto entries = variables.get_array_entries(array);
+            for (size_t i = positional_params.size(); i < entries.size(); ++i) {
+                positional_params.push_back(entries[i].second);
+            }
+        }
+        const bool assigned = variables.set_indexed_array_elements(array, positional_params);
+        return assigned || (zsh && shell->get_interpreter()->line_stopped()) ? 0 : 1;
+    }
     if (positional_specified) {
         flags::set_positional_parameters(positional_params);
     }
@@ -513,15 +526,12 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    const bool dash = config::is_dash_mode();
-    const bool ksh = config::is_ksh_mode();
     const bool zsh = config::is_zsh_mode();
     const auto reject = [&](const std::string& message, int status) {
         if (!config::is_bash_mode() || shell->get_shell_option(ShellOption::ShiftVerbose)) {
             print_error({ErrorType::INVALID_ARGUMENT, "shift", message, {}});
         }
-        return ksh && special_builtin_error_is_fatal() ? cjsh_env::script_error_exit(status)
-                                                       : status;
+        return status;
     };
     size_t first = 1;
     bool from_end = false;
@@ -530,13 +540,13 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         from_end = true;
         ++first;
     }
-    if (!dash && first < args.size() && (args[first] == "--" || (zsh && args[first] == "-"))) {
+    if (first < args.size() && (args[first] == "--" || (zsh && args[first] == "-"))) {
         ++first;
-    } else if (first < args.size() && args[first].size() > 1 && args[first][0] == '-' &&
-               (ksh || (zsh && !std::isdigit(static_cast<unsigned char>(args[first][1]))))) {
-        return reject("invalid option: " + args[first], ksh ? 2 : 1);
+    } else if (first < args.size() && args[first].size() > 1 && args[first][0] == '-' && zsh &&
+               !std::isdigit(static_cast<unsigned char>(args[first][1]))) {
+        return reject("invalid option: " + args[first], 1);
     }
-    if (!dash && !ksh && !zsh && args.size() > first + 1) {
+    if (!zsh && args.size() > first + 1) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "shift",
                      "too many arguments",
@@ -554,7 +564,7 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
     if (first < args.size() &&
         !(zsh && (args[first] == "argv" || variables.is_indexed_array(args[first])))) {
         int parsed = 0;
-        if (ksh || zsh) {
+        if (zsh) {
             count = interpreter.evaluate_arithmetic_expression(args[first]);
         } else if (numeric_utils::parse_int_strict(args[first], parsed)) {
             count = parsed;
@@ -566,11 +576,11 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         ++first;
     }
     if (count < 0) {
-        return reject("negative shift count", dash ? 2 : 1);
+        return reject("negative shift count", 1);
     }
     const auto shift_parameters = [&] {
         if (static_cast<unsigned long long>(count) > flags::get_positional_parameter_count()) {
-            return reject("shift count out of range", dash ? 2 : 1);
+            return reject("shift count out of range", 1);
         }
         return flags::shift_positional_parameters(static_cast<size_t>(count), from_end);
     };

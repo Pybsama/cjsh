@@ -62,5 +62,65 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     } catch (const syntax::SyntaxError&) {
         std::abort();
     }
+
+    // Selectively exercise deep nesting across grammar constructs around the parser depth limit.
+    if (size >= 2 && (data[0] & 3U) == 0U) {
+        const std::size_t deep = static_cast<std::size_t>(data[1]) + 1U;
+        std::string nested;
+        switch ((data[0] >> 2U) % 5U) {
+            case 0:
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += "{ ";
+                }
+                nested += ':';
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += "; }";
+                }
+                break;
+            case 1:
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += "( ";
+                }
+                nested += ':';
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += " )";
+                }
+                break;
+            case 2:
+                nested = "echo ";
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += "$(";
+                }
+                nested += ':';
+                nested.append(deep, ')');
+                break;
+            case 3:
+                nested = "echo ";
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += "${a:-";
+                }
+                nested += 'x';
+                nested.append(deep, '}');
+                break;
+            default:
+                nested = "[[ ";
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += "( ";
+                }
+                nested += 'a';
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += " )";
+                }
+                nested += " ]]";
+                break;
+        }
+        try {
+            (void)syntax::parse_program(nested, syntax::current_grammar_rules());
+        } catch (const syntax::SyntaxError&) {
+            if (deep <= 64) {
+                std::abort();
+            }
+        }
+    }
     return 0;
 }

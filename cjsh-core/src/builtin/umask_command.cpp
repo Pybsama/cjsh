@@ -48,11 +48,10 @@ namespace {
 
 std::string format_octal_mode(mode_t mode) {
     std::ostringstream oss;
-    if (config::is_ksh_mode() || (config::is_zsh_mode() && (mode & 0700) != 0)) {
+    if (config::is_zsh_mode() && (mode & 0700) != 0) {
         oss << '0';
     }
-    oss << std::setfill('0') << std::setw(config::is_zsh_mode() || config::is_ksh_mode() ? 3 : 4)
-        << std::oct << mode;
+    oss << std::setfill('0') << std::setw(config::is_zsh_mode() ? 3 : 4) << std::oct << mode;
     return oss.str();
 }
 
@@ -102,7 +101,7 @@ bool parse_octal_mode(const std::string& str, mode_t& result) {
     }
 
     unsigned mode = 0;
-    const bool truncate = config::is_dash_mode() || config::is_ksh_mode() || config::is_zsh_mode();
+    const bool truncate = config::is_zsh_mode();
     for (char c : str) {
         if (c < '0' || c > '7') {
             return false;
@@ -232,8 +231,7 @@ int umask_command(const std::vector<std::string>& args) {
                     symbolic_output = true;
                     return true;
                 case 'p':
-                    posix_output =
-                        !config::is_dash_mode() && !config::is_ksh_mode() && !config::is_zsh_mode();
+                    posix_output = !config::is_zsh_mode();
                     return posix_output;
                 default:
                     return false;
@@ -272,17 +270,17 @@ int umask_command(const std::vector<std::string>& args) {
         if (!parse_symbolic_mode(mode_str, current_mask, new_mask)) {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, "umask", "invalid symbolic mode: " + mode_str, {}});
-            return config::is_dash_mode() ? 2 : 1;
+            return 1;
         }
     } else {
         if (!parse_octal_mode(mode_str, new_mask)) {
             print_error({ErrorType::INVALID_ARGUMENT, "umask", "invalid mode: " + mode_str, {}});
-            return config::is_dash_mode() ? 2 : 1;
+            return 1;
         }
     }
 
     (void)umask(new_mask);
-    // Bash prints the new mask when -S comes with a mode. dash prints nothing.
+    // Bash prints the new mask when -S comes with a mode.
     if (symbolic_output && config::is_bash_mode()) {
         std::cout << format_symbolic_mode(new_mask) << '\n';
     }

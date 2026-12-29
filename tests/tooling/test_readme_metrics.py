@@ -59,6 +59,9 @@ class ReportTests(unittest.TestCase):
         self.assertAlmostEqual(metrics.speedup(rows, "fish"), 2)
         self.assertAlmostEqual(metrics.speedup(rows[1:], "fish"), 0.5)
 
+    def test_comparison_shells(self):
+        self.assertEqual(metrics.SHELLS, {"bash": "Bash", "zsh": "Zsh", "fish": "fish"})
+
     def test_missing_shell_blocks_publication(self):
         with self.assertRaises(ValueError):
             metrics.medians([])

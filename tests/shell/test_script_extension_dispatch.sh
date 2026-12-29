@@ -224,25 +224,17 @@ else
     skip_case "zsh not found"
 fi
 
-if command -v ksh >/dev/null 2>&1 && { ksh -c 'printf "%s\n" ok' >/dev/null 2>&1; } 2>/dev/null; then
-    SCRIPT_KSH="$TMP_DIR/test_no_shebang.ksh"
-    cat <<'EOF' > "$SCRIPT_KSH"
-if [[ 1 -eq 1 ]]; then
-    printf "%s\n" "ksh extension ok"
+# An unknown extension must not select a command from PATH.
+printf '%s\n' '#!/bin/sh' 'echo redirected' > "$PATH_BIN/ksh"
+printf '%s\n' 'echo fallback' > "$TMP_DIR/unknown.ksh"
+chmod +x "$PATH_BIN/ksh" "$TMP_DIR/unknown.ksh"
+OUT=$(PATH="$PATH_BIN:$PATH" "$CJSH_PATH" --no-config --script-extension-interpreter \
+    -c "\"$TMP_DIR/unknown.ksh\"")
+if [ "$OUT" != "fallback" ]; then
+    echo "FAIL: Unknown extension selected an interpreter (got '$OUT')"
+    exit 1
 fi
-EOF
-    chmod +x "$SCRIPT_KSH"
-
-    OUT=$("$CJSH_PATH" --no-config --script-extension-interpreter -c "\"$SCRIPT_KSH\"")
-    if [ "$OUT" != "ksh extension ok" ]; then
-        echo "FAIL: .ksh without shebang uses ksh (got '$OUT')"
-        exit 1
-    else
-        pass_case ".ksh without shebang uses ksh"
-    fi
-else
-    skip_case "ksh not found or unusable"
-fi
+pass_case "unknown extensions use the standard fallback"
 
 echo "CJSH_TEST_COUNTS passed=$TESTS_PASSED failed=$TESTS_FAILED skipped=$TESTS_SKIPPED"
 echo "PASS"

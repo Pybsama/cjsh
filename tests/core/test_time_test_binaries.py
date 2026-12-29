@@ -48,6 +48,9 @@ CJSH = str(Path(sys.argv.pop(1)).resolve())
 
 class TimeTestDialectTests(unittest.TestCase):
     def test_shell_discovery(self):
+        self.assertEqual(timer.BASELINE_SHELLS, [
+            "cjsh", "bash", "zsh", "fish", "nu", "osh", "yash", "elvish", "ion", "shed",
+        ])
         output = io.StringIO()
         with patch.object(timer, "CJSH_BINARY", CJSH), patch.object(
             timer.shutil, "which", return_value=None
@@ -134,13 +137,13 @@ class TimeTestDialectTests(unittest.TestCase):
 
     def test_every_dialect_runs_every_workload(self):
         os.chdir(ROOT)
-        self.assertEqual(timer.CJSH_DIALECTS, ["cjsh", "posix", "bash", "dash", "ksh93", "zsh"])
+        self.assertEqual(timer.CJSH_DIALECTS, ["cjsh", "posix", "bash", "zsh"])
         for spec in timer.COMMAND_PLAN:
             for dialect in timer.CJSH_DIALECTS:
                 key = spec["key"]
                 with self.subTest(workload=key, dialect=dialect):
                     command = timer.get_shell_command(f"./cjsh --dialect {dialect}", key)
-                    if key == "vampire_numbers" and dialect in {"posix", "dash", "ksh93"}:
+                    if key == "vampire_numbers" and dialect == "posix":
                         self.assertIsNone(command)
                         continue
                     self.assertTrue(command.startswith(f"--dialect {dialect} "))

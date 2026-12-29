@@ -63,9 +63,6 @@ std::optional<std::string> interpreter_for_script_extension(const std::filesyste
     if (extension == ".zsh") {
         return std::string("zsh");
     }
-    if (extension == ".ksh") {
-        return std::string("ksh");
-    }
     return std::nullopt;
 }
 
@@ -162,7 +159,7 @@ void exec_command_file(const std::vector<std::string>& args, const char* cached_
         errno = ENOEXEC;
         return;
     }
-    // sh, bash, zsh, and ksh read a leading '-' or '+' as an option.
+    // sh, bash, and zsh read a leading '-' or '+' as an option.
     if (script_path.front() == '-' || script_path.front() == '+') {
         script_path.insert(0, "./");
     }
@@ -192,7 +189,7 @@ std::optional<std::vector<std::string>> build_extension_interpreter_args(
         return std::nullopt;
     }
 
-    // sh, bash, zsh, and ksh read a leading '-' or '+' as an option.
+    // sh, bash, and zsh read a leading '-' or '+' as an option.
     if (script_path.front() == '-' || script_path.front() == '+') {
         script_path.insert(0, "./");
     }

@@ -61,10 +61,10 @@ struct FunctionDefinition {
     // the source text that its spans index. tree_line counts the lines before it.
     std::shared_ptr<const std::string> tree_source;
     std::shared_ptr<const syntax::List> tree_list;
-    bool function_keyword = false;
     std::shared_ptr<const ZshEmulation> emulation;
     size_t tree_line = 0;
     size_t header_lines = 0;
+    bool traced = false;
     std::string defined_source;
     config::StickyDialectPtr sticky_dialect;
 };

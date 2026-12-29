@@ -154,7 +154,7 @@ else
     fail "Expected status 2 and POSIX008, got status=$status output=$output"
 fi
 log_test "a loop checks its entire body again after a dialect change"
-output=$("$SHELL_TO_TEST" --no-config --dialect dash -c '
+output=$("$SHELL_TO_TEST" --no-config --dialect bash -c '
     for i in 1 2; do
         echo "$i"
         if false; then echo "${x^^}"; fi
@@ -168,8 +168,8 @@ else
     fail "Expected only the first iteration and POSIX014, got status=$status output=$output"
 fi
 
-log_test "a switch to dash checks the next pipeline"
-output=$("$SHELL_TO_TEST" --no-config -c 'cjshopt dialect dash; [[ x ]]' 2>&1)
+log_test "a switch to POSIX checks the next pipeline"
+output=$("$SHELL_TO_TEST" --no-config -c 'cjshopt dialect posix; [[ x ]]' 2>&1)
 status=$?
 if [ "$status" -eq 2 ] && printf "%s" "$output" | grep -Fq POSIX001; then
     pass

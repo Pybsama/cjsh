@@ -364,8 +364,6 @@ int main(int argc, char* argv[]) {
     // replacement status, while early returns without a shell retain the runner's
     // result. the later atexit callback is harmless because cleanup is guarded.
     pipeline_status_utils::set_last_status_env(exit_code);
-    const int signal = pipeline_status_utils::ksh_signal_number(exit_code);
     cleanup_resources();
-    const int status = cleanup_exit_status.value_or(exit_code);
-    return signal != 0 && status == exit_code ? 128 + signal : status;
+    return cleanup_exit_status.value_or(exit_code);
 }

@@ -351,25 +351,6 @@ def dialects(typ, key, wait, wait_for):
     key("Enter")
     wait(1.0)
 
-    typ("cjshopt dialect dash", speed=0.035)
-    key("Enter")
-    wait(0.5)
-    typ("x=outer", speed=0.035)
-    key("Enter")
-    wait(0.4)
-    typ('f() { local x; echo "$x"; }; f', speed=0.035)
-    wait(0.4)
-    key("Enter")
-    wait(1.0)
-
-    typ("cjshopt dialect ksh93", speed=0.035)
-    key("Enter")
-    wait(0.5)
-    typ('a=(red blue); print -r -- "${a[0]} $((1.5 + 2.25))"', speed=0.03)
-    wait(0.4)
-    key("Enter")
-    wait(1.0)
-
     typ("cjshopt dialect zsh", speed=0.035)
     key("Enter")
     wait(0.5)
@@ -396,7 +377,8 @@ SCENES = {
     "abbreviations": {"size": (100, 18), "output": "docs/src/demos/abbreviations.svg",
                       "run": abbreviations},
     "palette": {"size": (100, 26), "output": "docs/src/demos/palette.svg", "run": palette},
-    "prompt": {"size": (100, 14), "output": "docs/src/demos/prompt.svg", "run": prompt},
+    "prompt": {"size": (100, 14), "output": "docs/src/demos/prompt.svg",
+               "rc": "cjshopt completion-spell off >/dev/null\n", "run": prompt},
     "agent": {"size": (100, 24), "output": "docs/src/demos/agent.svg", "run": agent,
               "real_login": ["claude"],
               "rc": "cjshopt agent-mode set --trigger-prefix '@@ ' "

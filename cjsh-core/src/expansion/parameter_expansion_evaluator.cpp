@@ -56,7 +56,7 @@
 
 namespace {
 bool nounset_exempt(std::string_view name) {
-    return name == "@" || name == "*" || name == "-" || (name == "_" && config::is_ksh_mode());
+    return name == "@" || name == "*" || name == "-";
 }
 
 constexpr auto kPatternMetaFlags = [] {
@@ -266,9 +266,6 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         posix || param_expr[0] == '#' ? posix_parameter_name_end(param_expr) : std::string::npos;
     const bool length = param_expr[0] == '#' && param_expr.size() > 1 && end != 1;
     if (posix && end == std::string::npos) {
-        if (config::is_dash_mode()) {
-            throw InterpreterError("bad substitution", InterpreterError::Kind::Parameter);
-        }
         throw InterpreterError(
             "parameter expansion error: ${" + param_expr + "} is disabled in POSIX mode",
             InterpreterError::Kind::Parameter);
@@ -330,7 +327,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             }
         }
 
-        if (!config::is_ksh_mode()) {
+        {
             size_t ref_end = 1;
             if (ref_end < param_expr.size()) {
                 if (is_valid_identifier_start(param_expr[ref_end])) {
@@ -536,19 +533,10 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         op_pos = std::string::npos;
     }
 
-    const bool ksh_reference_name = config::is_ksh_mode() && param_expr[0] == '!';
     std::string var_name = param_expr.substr(0, op_pos);
-    if (ksh_reference_name) {
-        var_name.erase(0, 1);
-    }
-    const auto var_is_set = [&] { return ksh_reference_name || is_variable_set(var_name); };
-    std::string var_value = ksh_reference_name ? var_name : read_variable(var_name);
-    if (ksh_reference_name && shell != nullptr && shell->get_interpreter() != nullptr) {
-        const auto& variables = shell->get_interpreter()->get_variable_manager();
-        if (variables.is_nameref(var_name)) {
-            var_value = variables.get_nameref_target(var_name);
-        }
-    }
+
+    const auto var_is_set = [&] { return is_variable_set(var_name); };
+    std::string var_value = read_variable(var_name);
 
     // The operators after Plus read the value. The others test it first.
     if (op == ParamOp::None || op > ParamOp::Plus) {
@@ -561,12 +549,6 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                                    InterpreterError::Kind::Nounset);
         }
         if (op == ParamOp::None) {
-            if (ksh_reference_name && shell && shell->get_shell_option(ShellOption::Nounset) &&
-                !is_variable_set(var_name)) {
-                throw InterpreterError(
-                    "parameter expansion error: " + var_name + ": parameter not set",
-                    InterpreterError::Kind::Nounset);
-            }
             return var_value;
         }
     }
@@ -802,9 +784,9 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     size_t parentheses = 0;
     size_t braces = 0;
     const bool zsh = config::is_zsh_mode();
-    const bool ksh = config::is_ksh_mode();
-    // A slash after // separates an empty pattern from its replacement in ksh93 and Zsh.
-    const size_t scan_start = global && replacement_expr[0] == '/' && !ksh && !zsh ? 1 : 0;
+
+    // A slash after // separates an empty pattern from its replacement in Zsh.
+    const size_t scan_start = global && replacement_expr[0] == '/' && !zsh ? 1 : 0;
     for (size_t i = scan_start; i < replacement_expr.size(); ++i) {
         const char ch = replacement_expr[i];
         if (escaped) {
@@ -897,7 +879,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         }
     }
 
-    if (pattern.empty() && !ksh && !zsh) {
+    if (pattern.empty() && !zsh) {
         return value;
     }
 
@@ -922,30 +904,27 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         if (anchor_suffix) {
             return value + rendered;
         }
-        if (anchor_prefix || ((ksh || zsh) && (!global || value.empty()))) {
+        if (anchor_prefix || (zsh && (!global || value.empty()))) {
             return rendered + value;
         }
-        if ((!ksh && !zsh) || rendered.empty()) {
+        if (!zsh || rendered.empty()) {
             return value;
         }
-        // Both shells insert before each character. Only ksh93 also inserts at the end.
+        // Zsh inserts text before each character.
         std::string result;
         const auto offsets = string_utils::character_offsets(value);
         for (size_t i = 0; i + 1 < offsets.size(); ++i) {
             result += rendered;
             result.append(value, offsets[i], offsets[i + 1] - offsets[i]);
         }
-        if (ksh) {
-            result += rendered;
-        }
+
         return result;
     }
 
     const std::string match_value = nocasematch ? string_utils::to_lower_copy(value) : value;
     const std::string match_pattern = nocasematch ? string_utils::to_lower_copy(pattern) : pattern;
     const bool literal_pattern = is_literal_pattern(match_pattern);
-    if (!literal_pattern && !::PatternMatcher::can_match_substitution(match_pattern) &&
-        !config::is_ksh_mode()) {
+    if (!literal_pattern && !::PatternMatcher::can_match_substitution(match_pattern)) {
         return value;
     }
 

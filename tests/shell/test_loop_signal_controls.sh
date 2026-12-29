@@ -109,7 +109,7 @@ os.execv(sys.argv[1], sys.argv[1:])' "$CJSH_PATH" -c "$loop_cmd" >/dev/null 2>&1
 run_sigint_abort_multicommand_loop_body_test() {
     test_name="$1"
 
-    # A terminal Ctrl-C reaches the shell and its child. bash, dash, and cjsh stop the script
+    # A terminal Ctrl-C reaches the shell and its child. Bash and cjsh stop the script
     # only when the child also dies from SIGINT, so send SIGINT to both.
     script_text='i=0
 while [ $i -lt 5 ]; do

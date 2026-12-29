@@ -101,7 +101,7 @@ else
   fail_test "auto cd precedence (mktemp unavailable)"
 fi
 
-# The logical directory comes from cd, not from the value of PWD (bash 5.3, dash).
+# The logical directory comes from cd, not from the value of PWD.
 LOGICAL_TMP="$(mktemp -d 2>/dev/null)"
 if [ -n "$LOGICAL_TMP" ] && [ -d "$LOGICAL_TMP" ]; then
   mkdir "$LOGICAL_TMP/real"

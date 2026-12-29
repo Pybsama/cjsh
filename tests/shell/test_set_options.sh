@@ -371,7 +371,7 @@ for dialect in "" --posix "--dialect bash"; do
     fi
 done
 
-# POSIX has no exception for an interactive shell. dash and Bash end that shell too.
+# POSIX has no exception for an interactive shell. Bash ends that shell too.
 # The cjsh dialect keeps an interactive shell.
 for dialect in --posix "--dialect bash" ""; do
     # shellcheck disable=SC2086

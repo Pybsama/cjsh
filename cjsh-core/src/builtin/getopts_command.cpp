@@ -128,22 +128,12 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         return explicit_args ? args[index + 3] : flags::get_positional_parameter(index);
     };
 
-    const bool dash = config::is_dash_mode();
-    const bool ksh = config::is_ksh_mode();
     const bool zsh = config::is_zsh_mode();
-    if (ksh && !is_valid_identifier(name)) {
-        g_invalid_destination = true;
-        return 1;
-    }
-    flags::GetoptsPosition position;
-    int& optind = position.argument;
-    int& char_index = position.character;
+
+    int optind = 1;
+    int char_index = 1;
     auto* interpreter = shell->get_interpreter();
-    if (dash) {
-        if (interpreter && interpreter->get_variable_manager().variable_is_set("OPTIND")) {
-            position = flags::dash_getopts();
-        }
-    } else {
+    {
         const auto index = interpreter ? interpreter->get_variable_value("OPTIND")
                                        : cjsh_env::get_shell_variable_value("OPTIND");
         if (!numeric_utils::parse_int_strict(index, optind) || optind < 1) {
@@ -156,13 +146,8 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         }
     }
     const auto save = [&] {
-        if (dash) {
-            flags::dash_getopts() = position;
-            set_special_var(shell, "OPTIND", optind + (char_index > 1));
-        } else {
-            set_special_var(shell, "OPTIND", optind);
-            (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", std::to_string(char_index));
-        }
+        set_special_var(shell, "OPTIND", optind);
+        (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", std::to_string(char_index));
     };
 
     std::string current_arg = argv_at(static_cast<size_t>(optind - 1));
@@ -177,12 +162,12 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
     if (current_arg.size() < 2 || (current_arg.front() != '-' && !plus) || current_arg == "--") {
         if (current_arg == "--") {
             ++optind;
-        } else if (!ksh && !zsh) {
+        } else if (!zsh) {
             optind = std::min(optind, static_cast<int>(argv_count) + 1);
         }
         char_index = 1;
         save();
-        if (!dash && !zsh) {
+        if (!zsh) {
             unset_special_var(shell, "OPTARG");
         }
         if (!zsh) {
@@ -203,8 +188,8 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
             set_special_var(shell, "OPTARG", value);
         }
     };
-    const auto clear_arg = [&](bool valid) {
-        if (zsh || (dash && valid)) {
+    const auto clear_arg = [&] {
+        if (zsh) {
             set_arg("");
         } else {
             unset_special_var(shell, "OPTARG");
@@ -221,8 +206,7 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
     const bool silent_errors = !optstring.empty() && optstring.front() == ':';
     const auto report = [&](const std::string& message) {
         // OPTERR is a Bash variable. POSIX mode ignores it.
-        if (config::is_posix_mode() || ksh || zsh ||
-            cjsh_env::get_shell_variable_value("OPTERR") != "0") {
+        if (config::is_posix_mode() || zsh || cjsh_env::get_shell_variable_value("OPTERR") != "0") {
             print_error({ErrorType::INVALID_ARGUMENT, "getopts", message + opt, {}});
         }
     };
@@ -232,14 +216,14 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         if (silent_errors) {
             set_arg(opt_val);
         } else {
-            clear_arg(false);
+            clear_arg();
             report("illegal option -- ");
         }
         return finish_flag();
     }
     set_special_var(shell, name, opt_val, true);
     if (opt_pos + 1 >= optstring.size() || optstring[opt_pos + 1] != ':') {
-        clear_arg(true);
+        clear_arg();
         return finish_flag();
     }
 
@@ -256,7 +240,7 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         } else {
             report("option requires an argument -- ");
             set_special_var(shell, name, "?", true);
-            clear_arg(false);
+            clear_arg();
         }
         return finish_flag();
     }

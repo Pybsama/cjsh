@@ -43,7 +43,7 @@ import time_test_binaries as timer
 
 
 OUTPUT = Path("build/metrics")
-SHELLS = {"bash": "Bash", "zsh": "Zsh", "dash": "dash", "fish": "fish"}
+SHELLS = {"bash": "Bash", "zsh": "Zsh", "fish": "fish"}
 WORKLOADS = [item for item in timer.COMMAND_PLAN if item["key"] != "vampire_numbers"]
 WARMUP = 5
 
@@ -102,7 +102,7 @@ def performance():
     shells = [(timer.NATIVE, timer.CJSH_BINARY)] + [(name, shutil.which(name)) for name in SHELLS]
     results = {}
     rows = []
-    table = ["| Task | cjsh | Bash | Zsh | dash | fish |", "| --- | ---: | ---: | ---: | ---: | ---: |"]
+    table = ["| Task | cjsh | Bash | Zsh | fish |", "| --- | ---: | ---: | ---: | ---: |"]
     for task in WORKLOADS:
         key = task["key"]
         results[key] = timer.test_command(key, shells, timer.RUNS, WARMUP, jobs=1)
@@ -125,7 +125,7 @@ def main():
     os.environ["CJSH_BASH_REFERENCE"] = shutil.which("bash")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     cpu = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
-    versions = subprocess.check_output(["brew", "list", "--versions", "bash", "dash-shell", "fish"], text=True)
+    versions = subprocess.check_output(["brew", "list", "--versions", "bash", "fish"], text=True)
     zsh = subprocess.check_output(["zsh", "--version"], text=True).strip()
     report = [
         f"[cjsh {commit[:8]}](https://github.com/cjshell/cjsh/tree/{commit}) · macOS {platform.mac_ver()[0]} · {cpu}",

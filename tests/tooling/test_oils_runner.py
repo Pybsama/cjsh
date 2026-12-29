@@ -63,7 +63,7 @@ class RunCaseTests(unittest.TestCase):
             ):
                 case = {"code": code, "line": 1, "expect": {"stdout": "other\n"}, "variants": {}}
                 result = run_spec.run_pair(
-                    "cjsh_dash", ["/bin/sh"], [str(reference)], case, 0, "runner", work, work, "/usr/bin:/bin"
+                    "cjsh_zsh", ["/bin/sh"], [str(reference)], case, 0, "runner", work, work, "/usr/bin:/bin"
                 )
                 self.assertEqual(result["verdict"], "FAIL")
                 self.assertEqual(result["match"], match)
@@ -148,7 +148,7 @@ exit "$RESULT_STATUS"
 ## STDOUT:
 default
 ## END
-## BUG dash/mksh stdout: from-dash
+## BUG dash/yash stdout: from-posix
 ## OK dash status: 2
 ## OK bash STDOUT:
 from-bash
@@ -156,7 +156,6 @@ from-bash
 ## OK-2 bash stdout-json: "other-bash\\n"
 ## OK-2 bash status: 3
 ## N-I zsh stdout: from-zsh
-## OK ksh stdout: from-ksh
 """
 
     def outcome(self, label: str, result: str, status: int, spec: str = "runner", line: int = 1):
@@ -175,12 +174,15 @@ from-bash
     def verdict(self, *args) -> str:
         return self.outcome(*args)[0]
 
+    def test_supported_dialects(self) -> None:
+        self.assertEqual(set(run_spec.REFERENCE_SHELL), {"cjsh", "cjsh_posix", "cjsh_bash", "cjsh_zsh"})
+
     def test_pass_records_the_matching_rule(self) -> None:
         for label, output, status, rule in (
             ("cjsh", "default", 0, "default"),
             ("cjsh_bash", "from-bash", 0, "bash:OK"),
             ("cjsh", "other-bash", 3, "bash:OK-2"),
-            ("cjsh_posix", "from-dash", 0, "dash:BUG"),
+            ("cjsh_posix", "from-posix", 0, "dash:BUG"),
             ("cjsh_posix", "default", 2, "dash:OK"),
         ):
             with self.subTest(label=label, rule=rule):
@@ -191,13 +193,11 @@ from-bash
         passes = {
             "cjsh": {("default", 0), ("from-bash", 0), ("other-bash", 3)},
             "cjsh_bash": {("default", 0), ("from-bash", 0), ("other-bash", 3)},
-            "cjsh_posix": {("default", 0), ("from-dash", 0), ("default", 2)},
-            "cjsh_dash": {("default", 0), ("from-dash", 0), ("default", 2)},
-            "cjsh_ksh93": {("default", 0), ("from-ksh", 0)},
+            "cjsh_posix": {("default", 0), ("from-posix", 0), ("default", 2)},
             "cjsh_zsh": {("default", 0), ("from-zsh", 0)},
         }
         for label, accepted in passes.items():
-            for result in ("default", "from-dash", "from-bash", "other-bash", "from-zsh", "from-ksh"):
+            for result in ("default", "from-posix", "from-bash", "other-bash", "from-zsh"):
                 for status in (0, 1, 2, 3):
                     with self.subTest(label=label, result=result, status=status):
                         self.assertEqual(

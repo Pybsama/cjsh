@@ -64,12 +64,15 @@ scores = compatibility.find(id="conformance-tests").find_next("table")
 for row in scores.select("tbody tr"):
     dialect, oils, reference, yash = [cell.get_text(strip=True) for cell in row.select("td")]
     pass_rate(oils)
-    pass_rate(reference)
+    if dialect == "POSIX":
+        assert reference == "No comparison", reference
+    else:
+        pass_rate(reference)
     if yash != "No yash suite":
         pass_rate(yash)
 
 if (root / "metrics").exists():
-    for name in ("posix", "bash", "native", "bash-match", "vs-bash", "vs-zsh", "vs-dash", "vs-fish"):
+    for name in ("posix", "bash", "native", "bash-match", "vs-bash", "vs-zsh", "vs-fish"):
         badge = json.loads((root / "metrics" / f"{name}.json").read_text())
         assert badge["schemaVersion"] == 1 and badge["message"] in compatibility.get_text(), name
 

@@ -62,13 +62,16 @@ struct ReadonlyFunctionState {
 bool is_builtin_readonly_var(const std::string& name) {
     if (name.size() == 1) {
         const unsigned char c = static_cast<unsigned char>(name[0]);
-        return (c >= '0' && c <= '9') || parameter_utils::is_special_parameter_char(name[0]);
+        return (c >= '0' && c <= '9' && !config::is_zsh_mode()) ||
+               parameter_utils::is_special_parameter_char(name[0]);
     }
     if (config::is_posix_mode()) {
         return false;
     }
     return (name == "PIPESTATUS" && config::uses_bash_variables()) || name == "CJSH_VERSION" ||
-           config::is_readonly_dialect_variable(name);
+           (config::is_readonly_dialect_variable(name) &&
+            !(shell && shell->get_interpreter() &&
+              shell->get_interpreter()->get_variable_manager().zsh_hides_special(name)));
 }
 
 ReadonlyState& readonly_state() {
@@ -214,6 +217,9 @@ int readonly_command(const std::vector<std::string>& args) {
                                    "-f operates on shell functions instead of variables."})) {
         return 0;
     }
+    if (config::is_zsh_mode()) {
+        return declare_command(args, shell.get());
+    }
     const auto list_as_declare = [](const char* options) {
         return declare_command({"declare", options}, shell.get());
     };
@@ -221,7 +227,7 @@ int readonly_command(const std::vector<std::string>& args) {
         if (config::is_bash_mode()) {
             return list_as_declare("-r");
         }
-        print_readonly_variables(config::is_dash_mode());
+        print_readonly_variables(false);
         return 0;
     }
 
@@ -295,12 +301,6 @@ int readonly_command(const std::vector<std::string>& args) {
         return 0;
     }
 
-    // dash ignores operands when -p requests a listing.
-    if (config::is_dash_mode() && print_mode) {
-        print_readonly_variables(true);
-        return 0;
-    }
-
     if (config::is_bash_mode() && start_index >= args.size()) {
         return list_as_declare(indexed_array_mode ? "-ar" : associative_array_mode ? "-Ar" : "-r");
     }
@@ -330,13 +330,11 @@ int readonly_command(const std::vector<std::string>& args) {
             if (!cjsh_env::is_valid_env_name(target_name)) {
                 print_error(
                     {ErrorType::INVALID_ARGUMENT, "readonly", "invalid name: " + operand.name, {}});
-                return config::is_dash_mode() ? 2 : 1;
+                return 1;
             }
 
             if (!readonly_manager_can_assign(target_name, "readonly")) {
-                return config::is_ksh_mode() || config::is_zsh_mode()
-                           ? cjsh_env::readonly_assignment_exit()
-                           : 1;
+                return 1;
             }
 
             std::string value = operand.value;
@@ -358,8 +356,7 @@ int readonly_command(const std::vector<std::string>& args) {
                                                       !variables.is_local_variable(target_name));
                 if (ok && value.size() > 1 && value.front() == '(' && value.back() == ')') {
                     ok = shell->get_interpreter()->assign_array_text(
-                        value, target_name, append, !variables.is_local_variable(target_name),
-                        associative_array_mode);
+                        value, target_name, append, !variables.is_local_variable(target_name));
                 } else if (ok) {
                     ok = variables.assign_variable(target_name, value);
                 }

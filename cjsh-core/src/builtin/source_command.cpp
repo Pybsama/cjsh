@@ -104,15 +104,12 @@ int execute_source_impl(const std::vector<std::string>& args, const std::string&
     if ((config::is_posix_mode() || !options.empty()) &&
         (target_path.empty() || access(target_path.c_str(), R_OK) != 0)) {
         print_error({ErrorType::FILE_NOT_FOUND, command_name, "cannot read file: " + filename, {}});
-        return posix_special_builtin_error(config::is_dash_mode() ? 2 : 1);
+        return posix_special_builtin_error(1);
     }
     if (std::filesystem::exists(target_path, status_ec) &&
         std::filesystem::is_directory(target_path, status_ec)) {
-        if (config::is_dash_mode()) {
-            return 0;
-        }
         print_error({ErrorType::RUNTIME_ERROR, command_name, "is a directory: " + filename, {}});
-        // A POSIX shell continues after this error, as in dash and Bash. A file that the
+        // A POSIX shell continues after this error, as in Bash. A file that the
         // shell cannot read ends it.
         return 1;
     }
@@ -120,7 +117,7 @@ int execute_source_impl(const std::vector<std::string>& args, const std::string&
     const flags::ScopedParameterZero parameter_zero(
         filename, config::is_zsh_mode() && shell->get_shell_option(ShellOption::FunctionArgZero));
     int status = 0;
-    if (args.size() == file_index + 1 || config::is_dash_mode()) {
+    if (args.size() == file_index + 1) {
         status = shell->execute_script_file(target_path);
     } else {
         flags::ScopedPositionalParameters positional_params(
@@ -205,7 +202,7 @@ int source_command(const std::vector<std::string>& args) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              command_name,
                              "invalid dialect: " + *dialect_arg,
-                             {"Valid dialects: cjsh, posix, sh, bash, dash, ksh93, zsh"}});
+                             {"Valid dialects: cjsh, posix, sh, bash, zsh"}});
                 return 2;
             }
             return source_file_in_dialect(*parsed, args, next_index, command_name);

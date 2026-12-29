@@ -352,7 +352,7 @@ test_wait_multi_job_and_jobspec_matrix() {
 }
 
 jobs_reports_when_empty() {
-    log "Test: jobs prints nothing when no jobs exist (POSIX, bash, and dash)"
+    log "Test: jobs prints nothing when no jobs exist (POSIX and Bash)"
     local output
     output=$("$CJSH_PATH" -c "jobs; echo rc=\$?" 2>&1)
 
@@ -406,7 +406,7 @@ jobs_shows_the_command_as_given() {
     done
     rm -f "$gate/input"
     rmdir "$gate"
-    # Bash also prints the text of a here-document. dash and yash print one line.
+    # Bash also prints the text of a here-document. yash prints one line.
     for dialect in "" "--posix" "--dialect bash"; do
         output=$("$CJSH_PATH" --no-config $dialect -c 'sleep 5 <<END >/dev/null 2>&1 & jobs
 text $HOME
@@ -1364,7 +1364,7 @@ wait' 2>&1 | tr '\n' ' ')
     fi
 
     # With job control, the terminal sends Ctrl-C to the foreground job only. A script that
-    # does not trap or ignore SIGINT ends too, as in dash, Bash, and ksh.
+    # does not trap or ignore SIGINT ends too.
     int_output=$("$CJSH_PATH" --no-config $dialect -c 'set -m; trap "echo exit-trap" EXIT
 sh -c "kill -s INT \$\$"; echo continued' 2>/dev/null)
     int_status=$?

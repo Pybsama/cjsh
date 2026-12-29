@@ -65,13 +65,13 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.source_ref && 'master' || github.sha }}
       - id: metrics
-        name: Check for a published report
+        name: Check the published comparison columns
         env:
           RELEASE_REF: ${{ inputs.source_ref }}
         run: |
           git fetch --depth=1 origin gh-pages
           if [[ -n "$RELEASE_REF" || "$GITHUB_EVENT_NAME" == workflow_dispatch ]] ||
-             ! git cat-file -e FETCH_HEAD:metrics/report.txt; then
+             ! git grep -Fq '| Task | cjsh | Bash | Zsh | fish |' FETCH_HEAD -- metrics/report.txt; then
             echo refresh=true >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -125,7 +125,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      - run: brew install bash dash-shell fish
+      - run: brew install bash fish
       - run: sh tools/setup-conformance.sh
       - run: cmake --preset release
       - run: cmake --build --preset release --target cjsh --parallel 2

@@ -322,7 +322,7 @@ else
     fail_test "getopts with readonly variables (got: $OUT / $OUT2 / $OUT3 / $OUT4 / $OUT5)"
 fi
 
-# An OPTIND after the last argument moves back to the end of the new list (bash 5.3, dash).
+# An OPTIND after the last argument moves back to the end of the new list.
 OUT=$("$CJSH_PATH" -c 'set -- -h -c foo x; while getopts "hc:" o; do :; done; echo "O=$OPTIND"
 set --; while getopts "hc:" o; do :; done; echo "O=$OPTIND"
 OPTIND=5; set -- -f; while getopts "f" o; do echo f; done; echo "O=$OPTIND"

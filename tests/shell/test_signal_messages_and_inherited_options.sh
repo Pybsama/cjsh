@@ -128,7 +128,7 @@ done
 run "posix: wait gives no message" "129" 'sleep 30 & kill -HUP $!; wait $!; echo $?' --posix
 
 INHERITED=SHELLOPTS=pipefail
-for dialect in dash ksh93 zsh; do
+for dialect in posix zsh; do
     run "$dialect preserves SHELLOPTS as data" "0:pipefail
 pipefail" 'false | true; echo "$?:$SHELLOPTS"; set -f; printenv SHELLOPTS' --dialect "$dialect"
     run "$dialect restores imported values after Bash mode" "5.3

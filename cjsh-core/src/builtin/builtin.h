@@ -45,7 +45,7 @@ int posix_special_builtin_error(int status);
 bool special_builtin_error_is_fatal();
 bool command_prefix_invokes_builtin();
 // A syntax error in the text of eval or dot. It does not end a POSIX shell while the
-// command builtin runs a special builtin at any depth, as in bash and dash.
+// command builtin runs a special builtin at any depth, as in Bash.
 int posix_eval_syntax_error(int status);
 
 // `command` removes special-builtin error behavior from its immediate operand.

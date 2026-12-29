@@ -145,7 +145,7 @@ namespace exec_utils {
 
 // The exit status for a command that exec did not start. POSIX gives 127 to a command that the
 // shell does not find, and 126 to a command that it finds but cannot start. A path that the
-// system cannot resolve counts as "not found", as in dash and zsh.
+// system cannot resolve counts as "not found", as in Zsh.
 inline int exec_failure_exit_code(int exec_errno) {
     switch (exec_errno) {
         case ENOENT:

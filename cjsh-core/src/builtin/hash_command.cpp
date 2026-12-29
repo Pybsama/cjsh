@@ -55,7 +55,7 @@ void print_reusable_entry(const std::string& path, const std::string& name) {
 void print_cache_entries(const std::vector<cjsh_filesystem::PathHashEntry>& entries,
                          bool reusable_format) {
     if (entries.empty()) {
-        // Bash prints this text outside POSIX mode. dash, ksh, and yash print nothing.
+        // Bash prints this text outside POSIX mode. yash prints nothing.
         if (!reusable_format && !config::is_posix_mode()) {
             std::cout << "hash: hash table empty" << '\n';
         }
@@ -70,7 +70,7 @@ void print_cache_entries(const std::vector<cjsh_filesystem::PathHashEntry>& entr
     }
 
     if (config::is_posix_mode()) {
-        // Print the path names only, as dash and yash do.
+        // Print the path names only, as yash does.
         for (const auto& entry : entries) {
             std::cout << entry.path << '\n';
         }

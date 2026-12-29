@@ -41,7 +41,6 @@
 #include <cstring>
 #include <ctime>
 #include <cwchar>
-#include <limits>
 #include <new>
 #include <optional>
 #include <string>
@@ -102,12 +101,6 @@ static void print_text(std::string_view text, char conversion, std::string_view 
         size_t bytes = 1;
         if (text.empty()) {
             text = std::string_view("\0", 1);
-        } else if (config::is_ksh_mode() && MB_CUR_MAX > 1) {
-            std::mbstate_t state{};
-            const size_t n = std::mbrlen(text.data(), text.size(), &state);
-            if (n > 0 && n <= text.size()) {
-                bytes = n;
-            }
         }
         text = text.substr(0, bytes);
     } else if (precision) {
@@ -116,9 +109,8 @@ static void print_text(std::string_view text, char conversion, std::string_view 
     const bool left = width < 0 || flags.find('-') != std::string_view::npos;
     const size_t size = conversion == 'c' ? 1 : text.size();
     const size_t field = static_cast<size_t>(std::abs(width));
-    const bool zero = !left && flags.find('0') != std::string_view::npos &&
-                      (config::is_dash_mode() ||
-                       (config::is_zsh_mode() && (conversion == 'c' || conversion == 'q')));
+    const bool zero = !left && flags.find('0') != std::string_view::npos && config::is_zsh_mode() &&
+                      (conversion == 'c' || conversion == 'q');
     const std::string_view fill =
         zero ? "00000000000000000000000000000000" : "                                ";
     if (left) {
@@ -191,7 +183,7 @@ Numeric parse_printf_numeric(const char* s, Parser parse) {
         val = static_cast<Numeric>(ch);
         size_t consumed = 1;
 
-        if (!config::is_dash_mode() && MB_CUR_MAX > 1 && *(s + 1) && *(s + 1) != quote) {
+        if (MB_CUR_MAX > 1 && *(s + 1) && *(s + 1) != quote) {
             mbstate_t mbstate;
             (void)memset(&mbstate, 0, sizeof(mbstate));
             wchar_t wc;
@@ -202,32 +194,9 @@ Numeric parse_printf_numeric(const char* s, Parser parse) {
                 consumed = bytes;
             }
         }
-        if (config::is_ksh_mode() && s[consumed] != '\0' &&
-            (s[consumed] != quote || s[consumed + 1] != '\0')) {
-            report_format_error("invalid character constant");
-        }
-    } else if (shell && (config::is_ksh_mode() || config::is_zsh_mode())) {
+
+    } else if (shell && config::is_zsh_mode()) {
         if constexpr (std::is_integral_v<Numeric>) {
-            if (config::is_ksh_mode()) {
-                // ksh93 converts decimal operands through a double before it formats integers.
-                const char* first = s + std::strspn(s, " \t\n");
-                if (*first == '-' || *first == '+') {
-                    ++first;
-                }
-                const size_t digits = std::strspn(first, "0123456789");
-                if (digits >= 16 && first[digits + std::strspn(first + digits, " \t\n")] == '\0') {
-                    const double value = std::strtod(s, nullptr);
-                    if (value >= 0x1p63 || value < -0x1p63) {
-                        if (value < -0x1p63 || (std::is_signed_v<Numeric> && value > 0x1p63)) {
-                            report_format_error("number outside the integer range");
-                        }
-                        return static_cast<Numeric>(value < 0
-                                                        ? std::numeric_limits<intmax_t>::min()
-                                                        : std::numeric_limits<intmax_t>::max());
-                    }
-                    return static_cast<Numeric>(static_cast<intmax_t>(value));
-                }
-            }
         }
         try {
             std::optional<double> real;
@@ -238,10 +207,7 @@ Numeric parse_printf_numeric(const char* s, Parser parse) {
             return static_cast<Numeric>(real ? ArithmeticEvaluator::integer(*real) : integer);
         } catch (const ArithmeticError& error) {
             report_format_error(error.what());
-            // ksh93 prints the numeric prefix of a malformed operand.
-            if (!config::is_ksh_mode()) {
-                return Numeric{};
-            }
+            return Numeric{};
             s += std::strspn(s, " \t\n");
             if (*s == '-') {
                 ++s;
@@ -263,8 +229,7 @@ static intmax_t vstrtoimax(const char* s) {
     if ((s[0] >= '1' && s[0] <= '9') || (s[0] == '0' && s[1] == '\0')) {
         intmax_t value = 0;
         const auto parsed = std::from_chars(s, s + std::strlen(s), value);
-        if (parsed.ec == std::errc() && *parsed.ptr == '\0' &&
-            (!config::is_ksh_mode() || value <= (1LL << 53))) {
+        if (parsed.ec == std::errc() && *parsed.ptr == '\0') {
             return value;
         }
     }
@@ -340,21 +305,16 @@ static int print_esc(const char* escstart, bool octal_0) {
     int esc_value = 0;
     int esc_length;
 
-    const bool ksh = config::is_ksh_mode();
     const bool zsh = config::is_zsh_mode();
-    const bool dash = config::is_dash_mode();
-    if (ksh && *p == 'c') {
-        ++p;
-        printf_putchar(*p == '?' ? 127 : *p & 31);
-        p += *p != '\0';
-    } else if ((dash || zsh) && (*p == '"' || *p == 'E')) {
+
+    if (zsh && (*p == '"' || *p == 'E')) {
         printf_putchar('\\');
         printf_putchar(*p++);
     } else if (*p == 'x') {
         for (esc_length = 0, ++p; esc_length < 2 && is_hex_digit(*p); ++esc_length, ++p) {
             esc_value = esc_value * 16 + from_hex_digit(*p);
         }
-        if (esc_length == 0 && !dash && !ksh && !zsh) {
+        if (esc_length == 0 && !zsh) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "printf",
                          "missing hexadecimal number in escape",
@@ -372,7 +332,7 @@ static int print_esc(const char* escstart, bool octal_0) {
         printf_putchar(esc_value);
     } else if (*p != '\0' &&
                (strchr("\\abEefnrtv", *p) != nullptr || *p == (octal_0 || zsh ? 'c' : '"'))) {
-        // Only a %b operand stops the output with \c, as in Bash and dash. Only the format
+        // Only a %b operand stops the output with \c, as in Bash. Only the format
         // reads \" as a quote, as in Bash.
         print_esc_char(*p++);
     } else if (*p == 'u' || *p == 'U') {
@@ -384,7 +344,7 @@ static int print_esc(const char* escstart, bool octal_0) {
             uni_value = uni_value * 16 + static_cast<uint32_t>(from_hex_digit(*p));
         }
 
-        if (esc_length == 0 && !dash && !zsh) {
+        if (esc_length == 0 && !zsh) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "printf",
                          "missing hexadecimal number in escape",
@@ -400,9 +360,7 @@ static int print_esc(const char* escstart, bool octal_0) {
             printf_putchar(byte);
         }
     } else {
-        if (!ksh) {
-            printf_putchar('\\');
-        }
+        printf_putchar('\\');
         if (*p) {
             printf_putchar(*p);
             p++;
@@ -412,7 +370,7 @@ static int print_esc(const char* escstart, bool octal_0) {
 }
 
 static void print_esc_string(const std::string& value) {
-    if (config::is_dash_mode() || config::is_ksh_mode() || config::is_zsh_mode()) {
+    if (config::is_zsh_mode()) {
         std::string decoded;
         output_stopped = !append_echo_escapes(decoded, value);
         printf_write(decoded);
@@ -431,9 +389,7 @@ static std::string shell_escape(const std::string& str) {
     if (config::is_bash_mode() || config::is_zsh_mode()) {
         return cjsh_env::quote_backslash_value(str);
     }
-    if (config::is_ksh_mode()) {
-        return cjsh_env::quote_ksh_value(str);
-    }
+
     bool needs_quotes = false;
 
     for (char c : str) {
@@ -492,30 +448,6 @@ static void printf_value(const char* fmt, T value) {
 #endif
 }
 
-static void print_ksh_hex(uintmax_t value, char conversion, std::string_view flags, int width,
-                          std::optional<int> precision) {
-    // In ksh93 the hexadecimal prefix precedes all the zero padding.
-    char digits[sizeof(value) * 2];
-    auto* end = std::to_chars(digits, digits + sizeof(digits), value, 16).ptr;
-    if (conversion == 'X') {
-        std::transform(digits, end, digits, [](unsigned char ch) { return std::toupper(ch); });
-    }
-    const bool zero = width > 0 && flags.find('0') != std::string_view::npos &&
-                      flags.find('-') == std::string_view::npos;
-    std::string text;
-    if (value != 0 || precision != 0) {
-        text = conversion == 'X' ? "0X" : "0x";
-        const auto padding = std::max(precision.value_or(0), zero ? width : 0) - (end - digits);
-        if (padding > 0) {
-            text.append(static_cast<size_t>(padding), '0');
-        }
-        text.append(digits, end);
-    } else if (zero) {
-        text.assign(static_cast<size_t>(width), '0');
-    }
-    print_text(text, 's', flags, width, std::nullopt);
-}
-
 static void print_direc(std::string_view flags, char conversion, std::optional<int> field_width,
                         std::optional<int> precision, const std::string* argument) {
     if (conversion == 's' || conversion == 'c' || conversion == 'q') {
@@ -562,12 +494,7 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
                 printf_value(fmt_ptr, val);
             } else {
                 unsigned long long val = argument ? vstrtoumax(argument->c_str()) : 0;
-                if (config::is_ksh_mode() && (conversion == 'x' || conversion == 'X') &&
-                    flags.find('#') != std::string_view::npos) {
-                    print_ksh_hex(val, conversion, flags, field_width.value_or(0), precision);
-                } else {
-                    printf_value(fmt_ptr, val);
-                }
+                printf_value(fmt_ptr, val);
             }
             break;
         }
@@ -672,7 +599,7 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                 return -1;
             }
 
-            if (*ac.f == 'q' && !config::is_dash_mode()) {
+            if (*ac.f == 'q') {
                 get_curr_arg(3, ac);
                 if (ac.error) {
                     report_format_error(ac.error_msg);
@@ -778,10 +705,6 @@ static int print_formatted(const std::string& format, int argc, const std::strin
             while (*ac.f && strchr("hlLjzt", *ac.f)) {
                 ac.f++;
             }
-            if (*ac.f == '\0' && config::is_ksh_mode()) {
-                printf_putchar('%');
-                break;
-            }
 
             if (!config::is_posix_mode() && !config::is_zsh_mode() && *ac.f == '(') {
                 const char* fmt_start = ac.f + 1;
@@ -839,8 +762,7 @@ static int print_formatted(const std::string& format, int argc, const std::strin
             }
 
             const char conversion = *ac.f;
-            if ((conversion == 'q' && config::is_dash_mode()) ||
-                std::string_view("aAbcdeEfFgGioqsuxX").find(conversion) == std::string_view::npos) {
+            if (std::string_view("aAbcdeEfFgGioqsuxX").find(conversion) == std::string_view::npos) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "printf",
                              "invalid conversion specification",
@@ -967,7 +889,7 @@ int printf_command(const std::vector<std::string>& args) {
             }
             print_error(
                 {ErrorType::INVALID_ARGUMENT, "printf", "invalid or missing variable name", {}});
-            return config::is_ksh_mode() || config::is_zsh_mode() ? 1 : 2;
+            return config::is_zsh_mode() ? 1 : 2;
         }
         if (!readonly_manager_can_assign(base_name, "printf")) {
             return 1;
@@ -995,7 +917,7 @@ int printf_command(const std::vector<std::string>& args) {
         do {
             args_used = print_formatted(format, argc, argv);
             if (args_used < 0) {
-                return config::is_dash_mode() ? 2 : 1;
+                return 1;
             }
             // Missing operands count as format slots, but do not advance past argv.
             if (output_stopped || args_used >= argc) {
@@ -1025,7 +947,7 @@ int printf_command(const std::vector<std::string>& args) {
         print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot capture formatted output", {}});
         return 1;
     }
-    if (config::is_ksh_mode() || config::is_bash_mode()) {
+    if (config::is_bash_mode()) {
         value.resize(std::min(value.find('\0'), value.size()));
     }
     if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), variable, value)) {

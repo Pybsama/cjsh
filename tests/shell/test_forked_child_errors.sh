@@ -29,7 +29,7 @@
 # An error in a forked child, such as a command substitution or a subshell, ends that
 # child. The error must not unwind into the child's copy of the parent shell: that
 # printed the error twice, and on x86_64 release builds the child crashed with SIGSEGV
-# (status 139). A subshell runs its EXIT trap after the error, as bash and dash do.
+# (status 139). A subshell runs its EXIT trap after the error.
 CJSH=${1:-./build/release/cjsh}
 ERR="${TMPDIR:-/tmp}/cjsh-child-err.$$"
 passed=0
@@ -54,7 +54,7 @@ for dialect in "" --posix; do
         'set -u; x=$(echo $y); echo "status=$?"'
     check 'set -u in a subshell with an EXIT trap' "$dialect" "T status=$expected " \
         '( trap "echo T" EXIT; set -u; for i in $y; do :; done ); echo "status=$?"'
-    # bash and dash give different statuses here. Only require that the child does not crash.
+    # Check that the child does not crash.
     check 'set -u in an EXIT trap of a subshell' "$dialect" "T crashed=no " \
         '( trap "echo T; echo \$z" EXIT; set -u ); [ $? -lt 128 ] && echo crashed=no'
 done

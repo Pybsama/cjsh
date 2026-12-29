@@ -123,7 +123,7 @@ echo survived
 
     def test_script_dialects_keep_interrupts_from_a_foreground_child(self) -> None:
         child = """/bin/sh -c 'kill -s INT "$PPID"'"""
-        for name in ("dash", "ksh93", "zsh"):
+        for name in ("posix", "zsh"):
             args = ["--dialect", name]
             with self.subTest(name=name):
                 result, _ = self.run_shell(child + "; echo survived", args)
@@ -133,26 +133,9 @@ echo survived
                 result, _ = self.run_shell("trap '' INT; " + child + "; echo after", args)
                 self.assertEqual((result.returncode, result.stdout), (0, "after\n"))
 
-    def test_ksh93_distinguishes_signals_from_normal_exit_statuses(self) -> None:
-        args = ["--dialect", "ksh93"]
-        child = "/bin/sh -c 'kill -TERM $$'"
-        for command in (child, "(" + child + ")", "a=$(" + child + ")",
-                        "true | " + child, child + ' & pid=$!; wait "$pid"'):
-            with self.subTest(command=command):
-                result, _ = self.run_shell(command + '; echo "$?"; /bin/sh -c "exit 143"; echo "$?"', args)
-                self.assertEqual((result.returncode, result.stdout), (0, "271\n143\n"))
-        for suffix, expected in (("", 143), ("; exit", 15), ('; exit "$?"', 15)):
-            with self.subTest(suffix=suffix):
-                result, _ = self.run_shell(child + ' & pid=$!; wait "$pid"' + suffix, args)
-                self.assertEqual(result.returncode, expected)
-        for tail, expected in (("", 15), ("; " + child + ' & pid=$!; wait "$pid"', 143)):
-            with self.subTest(tail=tail):
-                result, _ = self.run_shell("f() { return 271; }; f" + tail, args)
-                self.assertEqual(result.returncode, expected)
-
     def test_script_dialects_ignore_interactive_term_until_a_trap(self) -> None:
         script = "kill -s TERM $$; echo alive; trap 'echo caught' TERM; kill -s TERM $$"
-        for name in ("dash", "ksh93", "zsh"):
+        for name in ("posix", "zsh"):
             with self.subTest(name=name):
                 result, _ = self.run_shell(script, ["--dialect", name, "-i"])
                 self.assertEqual((result.returncode, result.stdout), (0, "alive\ncaught\n"))
@@ -201,7 +184,7 @@ echo survived
     def test_sigint_waits_for_child_that_handles_it(self) -> None:
         script = ("perl -e '$SIG{INT}=sub{print \"caught\\n\"}; open(F, \">ready\"); close(F); "
                   "sleep 2; print \"child-done\\n\"'; echo after")
-        # POSIX mode also waits for the child. Then SIGINT ends the shell, as in dash and yash.
+        # POSIX mode also waits for the child. Then SIGINT ends the shell, as in yash.
         expected = {(): ("caught\nchild-done\nafter\n", "", 0),
                     ("--posix",): ("caught\nchild-done\n", "", -signal.SIGINT)}
         for dialect in DIALECTS:
@@ -225,6 +208,41 @@ echo survived
                     result = self.interrupt_shell(script, dialect)
                     self.assertEqual((result.stdout, result.stderr, result.returncode),
                                      ("exit-trap\n", "", -signal.SIGINT))
+
+    def test_subshell_wait_for_completed_parent_job(self) -> None:
+        # The parent must collect the child before the subshell starts.
+        script = """exit 17 & p=$!
+while kill -0 "$p" 2>/dev/null; do :; done
+(wait "$p" 2>/dev/null); echo pid=$?
+(wait %1 2>/dev/null); echo job=$?
+(wait -n 2>/dev/null); echo next=$?
+(wait -n "$p" 2>/dev/null); echo explicit=$?
+(exit 19 & q=$!; wait -n "$p" "$q" 2>/dev/null; echo own=$?)
+v=$(wait "$p" 2>/dev/null; echo $?); echo substitution=$v
+(v=$(wait "$p" 2>/dev/null; echo $?); echo nested=$v)
+wait "$p"; echo parent=$?
+"""
+        for dialect in (*DIALECTS, ["--dialect", "bash"]):
+            with self.subTest(dialect=dialect):
+                substitution = 17 if "bash" in dialect else 127
+                expected = ("pid=127\njob=127\nnext=127\nexplicit=127\nown=19\n"
+                            f"substitution={substitution}\nnested=127\nparent=17\n")
+                result, _ = self.run_shell(script, dialect)
+                self.assertEqual((result.stdout, result.stderr, result.returncode), (expected, "", 0))
+
+    def test_subshell_wait_after_disown(self) -> None:
+        # Only the retained PID status remains after disown removes the job.
+        script = """exit 17 & p=$!
+while kill -0 "$p" 2>/dev/null; do :; done
+disown %1 || exit 1
+(wait "$p" 2>/dev/null); echo retained=$?
+wait "$p"; echo parent=$?
+"""
+        for dialect in ([], ["--dialect", "bash"]):
+            with self.subTest(dialect=dialect):
+                result, _ = self.run_shell(script, dialect)
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                 ("retained=127\nparent=17\n", "", 0))
 
     def test_wait_returns_after_trapped_signal(self) -> None:
         trap = 'me=$$; trap "echo trap" USR1; (sleep 0.3; kill -USR1 $me) & sleep 2 >/dev/null 2>&1 & '

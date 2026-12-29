@@ -60,13 +60,13 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
         }
     };
     const bool outside_loop = !interpreter || interpreter->enclosing_loop_count() == 0;
-    const bool ksh = config::is_ksh_mode();
+
     const bool zsh = config::is_zsh_mode();
     if (zsh && !interpreter) {
         print_error({ErrorType::FATAL_ERROR, command, "shell not initialized properly", {}});
         return 1;
     }
-    if (outside_loop && !config::is_posix_mode() && !ksh && !zsh) {
+    if (outside_loop && !config::is_posix_mode() && !zsh) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      command,
                      "only meaningful in a `for', `while', `until', or `select' loop",
@@ -75,7 +75,7 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
     }
     const size_t first = !config::is_posix_mode() && args.size() > 1 && args[1] == "--" ? 2 : 1;
     const bool posix = config::is_posix_mode();
-    const bool regular = (posix || ksh) && !special_builtin_error_is_fatal();
+    const bool regular = posix && !special_builtin_error_is_fatal();
     const auto reject = [&](const std::string& message, int status) {
         if (zsh) {
             throw InterpreterError(message, InterpreterError::Kind::InputAbort);
@@ -85,7 +85,7 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
             return status;
         }
         leave_loops();
-        return !posix && !ksh && status == 1 ? status : cjsh_env::script_error_exit(status);
+        return !posix && status == 1 ? status : cjsh_env::script_error_exit(status);
     };
     int level = 1;
     if (args.size() > first) {
@@ -95,21 +95,19 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
         }
         const std::string& operand = args[first];
         long value = 0;
-        if (ksh && first == 1 && operand.size() > 1 && operand[0] == '-') {
-            return reject("invalid option: " + operand, 2);
-        }
+
         if (zsh) {
             value = static_cast<long>(
                 std::min<long long>(interpreter->evaluate_arithmetic_expression(operand), INT_MAX));
         } else if (!numeric_utils::parse_long_strict(operand, value)) {
-            const bool status_one = ksh || config::shell_dialect() == config::ShellDialect::Posix;
+            const bool status_one = config::shell_dialect() == config::ShellDialect::Posix;
             return reject(operand + ": numeric argument required", status_one ? 1 : 2);
         }
         if (value < 1) {
             return reject(operand + ": loop count out of range", posix ? 2 : 1);
         }
         level = static_cast<int>(std::min<long>(value, INT_MAX));
-        if (args.size() > first + 1 && !posix && !ksh) {
+        if (args.size() > first + 1 && !posix) {
             print_error({ErrorType::INVALID_ARGUMENT, command, "too many arguments", {}});
             interpreter->drop_line();
             return 1;
@@ -163,8 +161,7 @@ int return_command(const std::vector<std::string>& args) {
                      {}});
         return 2;
     }
-    const std::size_t first =
-        (!config::is_dash_mode() && args.size() > 1 && args[1] == "--") ? 2 : 1;
+    const std::size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
     if (args.size() > first) {
         const auto& value = args[first];
         if (config::is_zsh_mode() && args.size() > first + 1) {
@@ -174,9 +171,7 @@ int return_command(const std::vector<std::string>& args) {
         const auto parsed_status = parse_status_operand(value, first == 2);
         if (!parsed_status) {
             print_error({ErrorType::INVALID_ARGUMENT, "return", "invalid exit code: " + value, {}});
-            if (config::is_ksh_mode()) {
-                return special_builtin_error_is_fatal() ? cjsh_env::script_error_exit(2) : 2;
-            }
+
             if (!config::is_posix_mode()) {
                 interpreter.control_flow_state().request_return(2);
             }
@@ -191,9 +186,6 @@ int return_command(const std::vector<std::string>& args) {
     }
 
     if (!can_return) {
-        if (config::is_ksh_mode()) {
-            exit_code &= 0xff;
-        }
         if (!config::interactive_mode) {
             cjsh_env::set_exit_code(exit_code);
             cjsh_env::request_exit();

@@ -138,38 +138,19 @@ std::string get_special_parameter_value(const std::string& var_name, const Shell
             append_flag('i', owner->get_interactive_mode());
             append_flag('m', owner->get_shell_option(ShellOption::Monitor));
             for (const auto& descriptor : get_shell_option_descriptors()) {
-                if (descriptor.short_flag == 0 ||
-                    (config::is_ksh_mode() && (descriptor.option == ShellOption::Functrace ||
-                                               descriptor.option == ShellOption::Errtrace))) {
+                if (descriptor.short_flag == 0) {
                     continue;
                 }
                 append_flag(descriptor.short_flag, owner->get_shell_option(descriptor.option));
             }
         }
-        if (config::is_dash_mode()) {
-            append_flag('s', config::commands_from_stdin);
-            std::string ordered;
-            for (const char flag : std::string_view("ubaCvxsnmife")) {
-                if (flags.find(flag) != std::string::npos) {
-                    ordered.push_back(flag);
-                }
-            }
-            return ordered;
-        }
-        if (config::is_ksh_mode()) {
-            append_flag('s', config::commands_from_stdin ||
-                                 (config::execute_command && !config::command_has_argv0));
-        }
+
         // The order of Bash: lowercase flags, uppercase flags, and the source of the input.
         std::sort(flags.begin(), flags.end(), [](unsigned char left, unsigned char right) {
             return std::make_pair(std::isupper(left) != 0, left) <
                    std::make_pair(std::isupper(right) != 0, right);
         });
-        if (config::is_ksh_mode() && config::execute_command) {
-            flags.insert(flags.begin(), 'c');
-        } else {
-            append_flag('c', !config::is_posix_mode() && config::execute_command);
-        }
+        append_flag('c', !config::is_posix_mode() && config::execute_command);
         append_flag('s', config::commands_from_stdin);
         return flags;
     }

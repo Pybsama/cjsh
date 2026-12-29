@@ -341,7 +341,7 @@ void Exec::wait_for_job(int job_id) {
 void Exec::note_foreground_job_end(const Job& job) {
     last_foreground_sigint = WIFSIGNALED(job.last_status) && WTERMSIG(job.last_status) == SIGINT;
     // With job control, the terminal sends Ctrl-C to the foreground job only. A script that
-    // does not trap or ignore SIGINT ends too, as in dash, Bash, and ksh. A trap action does
+    // does not trap or ignore SIGINT ends too, as in Bash. A trap action does
     // not run, because the shell did not receive the signal.
     if (last_foreground_sigint && !config::interactive_mode && job.process_group && shell &&
         shell->is_job_control_enabled() && !trap_manager_has_trap(SIGINT)) {

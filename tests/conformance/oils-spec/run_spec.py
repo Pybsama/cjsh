@@ -43,17 +43,18 @@ PROFILE_RUNTIME_LINE = re.compile(r'^__LLVM_PROFILE_RT_INIT_ONCE=.*\n?', re.M)
 
 # A case passes when the result equals the default expectation of the suite, or the default
 # expectation with the values that an OK, BUG, or N-I annotation gives for the reference shell.
+# Keep the upstream annotation key for the pinned POSIX pass list.
 REFERENCE_SHELL = {'cjsh': 'bash', 'cjsh_bash': 'bash', 'cjsh_posix': 'dash',
-                   'cjsh_dash': 'dash', 'cjsh_ksh93': 'ksh', 'cjsh_zsh': 'zsh'}
+                   'cjsh_zsh': 'zsh'}
 
 # Each entry replaces the accepted results of one case. The comment gives the evidence.
 NATIVE_AND_BASH_RESULTS = {
     # Bash 5.3.20 keeps an unset name local until its declaring function returns. The suite
-    # records that result only for dash, and it records an older result for Bash.
+    # records an older result for Bash.
     ('assign', 281): {'stdout': 'x=temp-binding\nx=mutated-temp\nx=local\nx=\nx=global\n'},
     ('assign', 397): {'stdout': 'x=temp-binding\nx=local\n- operator = default\n:- operator = default\n'},
     # The case turns POSIX mode on. An assignment to a readonly variable then ends the shell with
-    # status 2, as in dash and yash.
+    # status 2, as in yash.
     ('bugs', 45): {'status': 2},
     # A nameref subscript cannot run a command, although Bash allows it. The section about
     # subscripts in docs/src/reference/language-compatibility.md describes this difference.
@@ -70,8 +71,7 @@ POSIX_RESULTS = {
     ('sh-options', 15): {'stdout': 'hu\n'},
     # POSIX mode fails with status 1 for pwd in a deleted directory, as bash --posix does.
     ('builtin-cd', 194): {'stdout': '/tmp/oil-spec-test/pwd\nstatus=0\nstatus=1\n'},
-    # These cases stop at their first line in dash, so the suite has no result for dash.
-    # Without that line, dash gives status 127 for "builtin" and status 2 for "read -t" and "read -n".
+    # The upstream annotation omits these results. POSIX mode lacks "builtin", "read -t" and "read -n".
     ('builtin-kill', 102): {'stdout': '127\n'},
     ('builtin-read', 605): {'stdout': '2\n'},
     ('builtin-read', 794): {'stdout': 'status=2\n'},

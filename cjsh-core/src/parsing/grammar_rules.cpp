@@ -58,7 +58,7 @@ static GrammarRules enable_native_extensions(GrammarRules rules) {
     rules.auto_background =
         rules.dialect == config::ShellDialect::Cjsh || config::uses_posix_grammar(rules.dialect);
     rules.bash_parameter_operators = true;
-    rules.reject_special_builtin_function = rules.dialect == config::ShellDialect::Dash;
+    rules.reject_special_builtin_function = false;
     rules.reject_local_options = false;
     return rules;
 }
@@ -66,21 +66,18 @@ static GrammarRules enable_native_extensions(GrammarRules rules) {
 GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
     GrammarRules rules{dialect};
     rules.arithmetic_subshell_with_separator = true;
-    rules.case_fallthrough = dialect != config::ShellDialect::Dash;
     if (config::uses_posix_grammar(dialect)) {
         return rules;
     }
     rules.reject_in_loop_variable = (dialect == config::ShellDialect::Cjsh);
     rules.check_zsh_substitutions = dialect == config::ShellDialect::Zsh;
     rules.short_loops = dialect == config::ShellDialect::Zsh;
-    // ksh93 -n permits a command operand that execution checks after alias expansion.
-    rules.array_literal_operand = dialect == config::ShellDialect::Ksh93;
     rules.extended_glob = extended_glob;
     rules.condition_extended_glob = extended_glob && dialect == config::ShellDialect::Bash;
     rules.time_keyword = true;
     rules.named_descriptor = true;
     rules.quotes_in_double_quoted_parameter = true;
-    rules.bracket_arithmetic = dialect != config::ShellDialect::Ksh93;
+    rules.bracket_arithmetic = true;
     rules.control_escape_takes_quote = false;
     return enable_native_extensions(rules);
 }
@@ -98,20 +95,15 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
     rules.extended_glob = true;
     rules = enable_native_extensions(rules);
     if (config::uses_posix_grammar(rules.dialect)) {
-        rules.double_bracket_test = rules.dialect != config::ShellDialect::Dash;
-        rules.array_assignment = rules.dialect != config::ShellDialect::Dash;
-        rules.extended_glob = rules.dialect != config::ShellDialect::Dash;
-        rules.function_keyword = rules.dialect != config::ShellDialect::Dash;
         rules.redirect_output_and_error = false;
         rules.ampersand_ends_command = true;
         rules.repeated_bang = false;
         rules.any_function_name = false;
         rules.coprocess = false;
     }
-    // Bash and ksh93 require an assignment builtin before an array operand.
-    rules.array_literal_operand = rules.array_assignment &&
-                                  rules.dialect != config::ShellDialect::Bash &&
-                                  rules.dialect != config::ShellDialect::Ksh93;
+    // Bash requires an assignment builtin before an array operand.
+    rules.array_literal_operand =
+        rules.array_assignment && rules.dialect != config::ShellDialect::Bash;
     return rules;
 }
 
@@ -171,7 +163,7 @@ std::string_view zsh_parameter_flags(std::string_view& expr) {
             end = close + 1;
         } else if (ch == 'q' && end < expr.size() && (expr[end] == '-' || expr[end] == '+')) {
             ++end;
-        } else if (std::string_view("@kvPuULCoOqfzQpMbnia").find(ch) == std::string_view::npos) {
+        } else if (std::string_view("t@kvPuULCoOqfzQpMbnia").find(ch) == std::string_view::npos) {
             return {};
         }
     }

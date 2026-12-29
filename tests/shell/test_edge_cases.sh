@@ -51,7 +51,7 @@ fail_test() {
 
 # An unmatched closer stops the commands of its own line. The commands on earlier
 # lines run first, because the shell runs one complete command at a time, as
-# bash 5.3 and dash do.
+# Bash 5.3 does.
 assert_unmatched_closer_blocks_execution() {
     closer_token=$1
     expected_message=$2
@@ -119,7 +119,7 @@ else
 fi
 
 echo "Testing multiple semicolons..."
-# ;; outside case is a syntax error, as in bash and dash. The line does not run.
+# ;; outside case is a syntax error. The line does not run.
 "$CJSH_PATH" -c "echo hello;;; echo world" >"$TEST_TMPDIR/multi_semicolon_test.out" 2>&1
 if [ $? -eq 2 ] && grep -q "unexpected token ';;'" "$TEST_TMPDIR/multi_semicolon_test.out" &&
    ! grep -q '^hello$' "$TEST_TMPDIR/multi_semicolon_test.out"; then
