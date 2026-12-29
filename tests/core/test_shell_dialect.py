@@ -5032,9 +5032,10 @@ g'''
                 code, out, err = run(reference, ["-f"], script, source)
                 check(f"Zsh reference readonly partner {protected} in {source}",
                       (code, out, protected in err), (expected, "", True))
-    usage = "Usage: cjshopt dialect <cjsh|posix|sh|bash|zsh|status>"
-    check("runtime dialects", run(cjsh, ["--no-config"], "cjshopt dialect --help")[1].splitlines()[0],
-          usage)
+    usage = run(cjsh, ["--no-config"], "cjshopt dialect --help")[1].splitlines()
+    check("runtime dialects", [line.strip() for line in usage[:3]],
+          ["Usage: cjshopt dialect <cjsh|posix|sh|bash|zsh> [--sticky]",
+           "cjshopt dialect <dialect> { COMMANDS; }", "cjshopt dialect status"])
     help_text = run(cjsh, ["--help"], "")[1]
     check("startup dialects", [line.split("NAME")[-1].strip() for line in help_text.splitlines()
                                if "--dialect NAME" in line], ["Select cjsh, posix (sh), bash, or zsh"])
