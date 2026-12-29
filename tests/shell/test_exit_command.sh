@@ -280,7 +280,7 @@ else
     fail "Background exit should not error (status=$exit_status, output=$exit_output)"
 fi
 
-# A non-interactive shell exits at once, as bash and dash do (brief 05, task 5.8).
+# A non-interactive shell exits at once (brief 05, task 5.8).
 # Write the output to a file: a stopped child can keep a pipe open after exit.
 log_test "Exit leaves a script that has stopped jobs"
 stopped_pid_file=$(mktemp /tmp/cjsh_stopped_exit.XXXXXX)

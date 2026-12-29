@@ -271,7 +271,7 @@ else
 fi
 
 log_test "IFS and word splitting"
-# IFS splits the result of an expansion, not literal text (POSIX, bash 5.3, dash).
+# IFS splits the result of an expansion, not literal text (POSIX, Bash 5.3).
 result=$("$SHELL_TO_TEST" -c "IFS=:; x=a:b:c; set -- \$x; echo \$2; set -- a:b:c; echo \$#" 2>/dev/null)
 if [ "$result" = "b
 1" ]; then

@@ -64,7 +64,10 @@ scores = compatibility.find(id="conformance-tests").find_next("table")
 for row in scores.select("tbody tr"):
     dialect, oils, reference, yash = [cell.get_text(strip=True) for cell in row.select("td")]
     pass_rate(oils)
-    pass_rate(reference)
+    if dialect == "POSIX":
+        assert reference == "No comparison", reference
+    else:
+        pass_rate(reference)
     if yash != "No yash suite":
         pass_rate(yash)
 

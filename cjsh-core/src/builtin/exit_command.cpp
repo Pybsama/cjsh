@@ -49,7 +49,6 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
-#include "string_utils.h"
 #include "trap_command.h"
 
 namespace {
@@ -73,23 +72,6 @@ int get_last_command_status() {
 }  // namespace
 
 std::optional<int> parse_status_operand(const std::string& value, bool end_of_options) {
-    if (config::is_dash_mode()) {
-        int status = 0;
-        if (!numeric_utils::parse_int_strict(string_utils::trim_ascii_whitespace_copy(value),
-                                             status) ||
-            status < 0) {
-            return std::nullopt;
-        }
-        return status;
-    }
-    if (config::is_ksh_mode()) {
-        if (!end_of_options && value.size() > 1 && value[0] == '-' &&
-            (value[1] < '0' || value[1] > '9')) {
-            return std::nullopt;
-        }
-        // ksh93 accepts the decimal prefix and treats a missing prefix as zero.
-        return static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
-    }
     if (config::is_zsh_mode()) {
         if (value.empty()) {
             return 0;
@@ -127,7 +109,7 @@ int exit_command(const std::vector<std::string>& args) {
     std::vector<std::string> operands;
     bool end_of_options = false;
     for (size_t i = 1; i < args.size(); ++i) {
-        if (!config::is_dash_mode() && !end_of_options && operands.empty() && args[i] == "--") {
+        if (!end_of_options && operands.empty() && args[i] == "--") {
             end_of_options = true;
         } else if (!end_of_options && (args[i] == "-f" || args[i] == "--force") &&
                    (config::interactive_mode || config::uses_bash_variables() ||
@@ -135,9 +117,6 @@ int exit_command(const std::vector<std::string>& args) {
             force_exit = true;
         } else {
             operands.push_back(args[i]);
-            if (config::is_dash_mode() || config::is_ksh_mode()) {
-                break;
-            }
         }
     }
     if (operands.size() > 1) {
@@ -164,17 +143,13 @@ int exit_command(const std::vector<std::string>& args) {
         exit_code = *status;
     }
 
-    if (config::is_ksh_mode()) {
-        exit_code &= 0xff;
-    }
-
     const auto& initial_args = flags::startup_args();
     const bool invoked_with_dash_c =
         std::find(initial_args.begin(), initial_args.end(), "-c") != initial_args.end();
     const bool running_dash_c =
         config::execute_command || !config::cmd_to_execute.empty() || invoked_with_dash_c;
     // Only an interactive top-level shell asks before it leaves jobs behind. In POSIX mode
-    // only stopped jobs count, as in dash, Bash, ksh, and yash.
+    // only stopped jobs count, as in Bash and yash.
     const bool posix = config::is_posix_mode();
     const bool should_check_confirmation =
         config::interactive_mode && !SignalHandler::is_forked_child() && !force_exit &&

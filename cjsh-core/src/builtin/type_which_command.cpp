@@ -114,19 +114,14 @@ std::optional<std::set<char>> lookup_flags(const std::vector<std::string>& args,
 int type_command(const std::vector<std::string>& args, Shell* shell) {
     const bool whence = args.front() == "whence";
     const bool zsh = config::is_zsh_mode();
-    const bool ksh = config::is_ksh_mode();
-    const bool dash = config::is_dash_mode();
-    if (!whence && !zsh && !ksh && !dash &&
+
+    if (!whence && !zsh &&
         builtin_handle_help(args, {"Usage: type [-afptP] NAME [NAME ...]",
                                    "Display how the shell resolves each NAME."})) {
         return 0;
     }
     std::string_view allowed = "afptP";
-    if (dash) {
-        allowed = "";
-    } else if (ksh) {
-        allowed = "afpPtqv";
-    } else if (zsh) {
+    if (zsh) {
         allowed = whence ? "acfpvw" : args.front() == "which" ? "apw" : "afpw";
     }
     size_t first = 1;
@@ -142,32 +137,31 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
     const auto& cmd = args.front();
     const bool command = cmd == "command";
     const bool whence = cmd == "whence";
-    const bool dash = config::is_dash_mode();
-    const bool ksh = config::is_ksh_mode();
+
     const bool zsh = config::is_zsh_mode();
     if (first >= args.size()) {
-        if (ksh) {
-            print_error({ErrorType::INVALID_ARGUMENT, cmd, "expected a command name", {}});
-            return 2;
-        }
         return zsh ? 1 : 0;
     }
     const auto has = [&](char option) { return flags.count(option) != 0; };
     const bool all = has('a');
     const bool quiet = has('q');
     const bool which = cmd == "which" || has('c');
-    const bool terse = command ? !has('V') : whence && !has('v') && !(ksh && all);
+    const bool terse = command ? !has('V') : whence && !has('v');
     const bool path_only = !command && (has('P') || has('p'));
-    const bool force_path = has('P') || ((ksh || zsh) && path_only);
+    const bool force_path = has('P') || (zsh && path_only);
     const bool default_path = command && has('p');
     const bool verbose = !terse && (!path_only || zsh);
-    const bool display_body = zsh ? which || has('f') : !ksh && !config::is_posix_mode();
-    const size_t end = dash && command ? first + 1 : args.size();
+    const bool display_body = zsh ? which || has('f') : !config::is_posix_mode();
+    const size_t end = args.size();
     int status = 0;
     bool any_found = false;
     for (size_t i = first; i < end; ++i) {
         const std::string& name = args[i];
         const auto resolution = command_lookup::resolve_command(name, shell);
+        const auto global = shell->zsh.global_aliases.find(name);
+        const bool global_alias = zsh && global != shell->zsh.global_aliases.end();
+        const auto* suffix =
+            zsh && !global_alias && !resolution.has_alias ? shell->zsh.suffix_alias(name) : nullptr;
         bool found = false;
 
         // Report one kind. The result is true when the search for this name stops.
@@ -183,35 +177,42 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
             if (has('t')) {
                 std::cout << kind << '\n';
             } else if (has('w')) {
-                std::cout << name << ": " << kind << '\n';
+                const bool suffix_kind = suffix && std::string_view(kind) == "suffix alias";
+                std::cout << (suffix_kind ? suffix->first : name) << ": " << kind << '\n';
             } else if (!path_only || zsh) {
                 describe();
             }
             return !all;
         };
         const auto report_alias = [&] {
-            return report(resolution.has_alias, "alias", [&] {
-                const auto& value = resolution.alias_value;
+            const char* kind = suffix ? "suffix alias" : global_alias ? "global alias" : "alias";
+            return report(resolution.has_alias || global_alias || suffix, kind, [&] {
+                const auto& key = suffix ? suffix->first : name;
+                const auto& value = suffix         ? suffix->second
+                                    : global_alias ? global->second
+                                                   : resolution.alias_value;
                 if (which) {
-                    std::cout << name << ": aliased to " << value << '\n';
-                } else if (terse && command && !ksh) {
-                    std::cout << "alias ";
-                    if (dash) {
-                        std::string assignment = name;
-                        assignment += '=';
-                        assignment += value;
-                        std::cout << cjsh_env::quote_shell_value(assignment);
-                    } else {
+                    std::cout << key
+                              << (suffix         ? ": suffix aliased to "
+                                  : global_alias ? ": globally aliased to "
+                                                 : ": aliased to ")
+                              << value << '\n';
+                } else if (terse && command && suffix) {
+                    std::cout << value << '\n';
+                } else if (terse && command) {
+                    std::cout << (global_alias ? "alias -g " : "alias ");
+                    {
                         std::cout << name << "="
                                   << (zsh ? cjsh_env::quote_reusable_value(value)
                                           : cjsh_env::quote_shell_value(value));
                     }
                     std::cout << '\n';
-                } else if (ksh || zsh || dash) {
+                } else if (zsh) {
                     if (!terse) {
-                        std::cout << name << " is an alias for ";
+                        std::cout << key << (global_alias || suffix ? " is a " : " is an ") << kind
+                                  << " for ";
                     }
-                    std::cout << (ksh ? cjsh_env::quote_reusable_value(value) : value) << '\n';
+                    std::cout << value << '\n';
                 } else {
                     std::cout << name << " is aliased to `" << value << "'\n";
                 }
@@ -222,15 +223,13 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
                 zsh &&
                 (name == "typeset" || name == "export" || name == "readonly" || name == "local" ||
                  name == "declare" || name == "integer" || name == "float");
-            const bool keyword = resolution.is_keyword && !(ksh && name == "coproc");
+            const bool keyword = resolution.is_keyword;
             return report(keyword || declaration, zsh ? "reserved" : "keyword", [&] {
                 std::cout << name;
                 if (which) {
                     std::cout << ": shell reserved word";
                 } else if (!terse) {
-                    std::cout << (zsh   ? " is a reserved word"
-                                  : ksh ? " is a keyword"
-                                        : " is a shell keyword");
+                    std::cout << (zsh ? " is a reserved word" : " is a shell keyword");
                 }
                 std::cout << '\n';
             });
@@ -256,7 +255,7 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
                     std::cout << name << '\n';
                     return;
                 } else if (!zsh) {
-                    std::cout << name << (dash ? " is a shell function\n" : " is a function\n");
+                    std::cout << name << " is a function\n";
                 }
                 if (display_body) {
                     if (auto body = interpreter->get_function_definition_text(name)) {
@@ -265,8 +264,7 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
                 }
             });
         };
-        const bool special = ((config::is_posix_mode() || ksh) && is_posix_special_builtin(name)) ||
-                             (ksh && name == "typeset");
+        const bool special = config::is_posix_mode() && is_posix_special_builtin(name);
         const auto report_builtin = [&] {
             return report(resolution.is_builtin, "builtin", [&] {
                 std::cout << name;
@@ -280,7 +278,7 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
         };
 
         if (!force_path) {
-            if (command && !dash && !ksh && !zsh) {
+            if (command && !zsh) {
                 if (report_alias() || report_function() || report_builtin() || report_keyword()) {
                     continue;
                 }
@@ -294,13 +292,12 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
         }
 
         const bool slash = name.find('/') != std::string::npos;
-        const bool tracked = dash && !default_path && !slash &&
-                             cjsh_filesystem::get_path_hash_entry(name).has_value();
+
         const auto report_file = [&](std::string path) {
             if (path.empty()) {
                 return;
             }
-            if (ksh || (command && !zsh && !dash && !config::is_bash_mode())) {
+            if ((command && !zsh && !config::is_bash_mode())) {
                 path = cjsh_filesystem::absolute_command_path(path);
             }
             if (!quiet) {
@@ -311,9 +308,6 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
                 } else {
                     if (verbose && !which) {
                         std::cout << name << " is ";
-                        if (tracked || (ksh && !found && !slash)) {
-                            std::cout << "a tracked alias for ";
-                        }
                     }
                     std::cout << path << '\n';
                 }
@@ -338,8 +332,6 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
         if (!found && !(zsh && all && any_found)) {
             if (has('w')) {
                 std::cout << name << ": none\n";
-            } else if (dash && verbose) {
-                std::cout << name << ": not found\n";
             } else if (zsh && (verbose || which)) {
                 std::cout << name << " not found\n";
             } else if (verbose && !quiet && !has('t')) {
@@ -349,7 +341,7 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
                              name + ": not found",
                              {}});
             }
-            status = dash ? 127 : 1;
+            status = 1;
         }
     }
     return (command && config::is_bash_mode() && any_found) || (zsh && all && terse && any_found)

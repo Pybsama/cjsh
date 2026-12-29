@@ -203,7 +203,7 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
     }
 
     const std::string& original_spec = args[1];
-    const bool quiet_wait = config::is_ksh_mode() && args[0] == "wait";
+
     std::string job_spec = string_utils::trim_ascii_whitespace_copy(original_spec);
 
     if (job_spec.empty()) {
@@ -222,9 +222,6 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
             target_id = job_manager.get_current_job();
         }
         if (target_id < 0) {
-            if (quiet_wait) {
-                return nullptr;
-            }
             print_error(
                 {ErrorType::INVALID_ARGUMENT,
                  args[0],
@@ -309,9 +306,6 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
         return job;
     }
 
-    if (quiet_wait && !ambiguous) {
-        return nullptr;
-    }
     if (ambiguous) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      args[0],
@@ -674,18 +668,6 @@ int JobManager::add_job(pid_t pgid, const std::vector<pid_t>& pids, const std::s
 }
 
 int JobManager::add_job(const std::shared_ptr<JobControlJob>& job, const std::string& command) {
-    if (config::is_dash_mode()) {
-        for (const auto& previous : get_all_jobs()) {
-            const auto state = previous->state.load(std::memory_order_relaxed);
-            if (previous->suppress_notifications &&
-                (state == JobState::DONE || state == JobState::TERMINATED)) {
-                for (pid_t pid : previous->pids) {
-                    (void)consume_completed_pid_status(pid);
-                }
-                remove_finished_job(previous->job_id);
-            }
-        }
-    }
     // The number after the largest one in use, as in Bash.
     int job_id = 1;
     for (const auto& entry : jobs) {
@@ -875,7 +857,7 @@ void JobManager::notify_job_stopped(const std::shared_ptr<JobControlJob>& job) c
     }
 
     std::ostringstream message;
-    if (config::is_posix_mode() || config::is_bash_mode()) {
+    if (config::dialect_policy().posix_job_notices) {
         message << job_line(*job, false);
     } else {
         message << '[' << job->job_id << "]" << status_char << "  Stopped\t"
@@ -919,7 +901,7 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
         return;
     }
 
-    if (config::is_posix_mode() || config::is_bash_mode()) {
+    if (config::dialect_policy().posix_job_notices) {
         print_job_notification(job_line(*job, false));
         job->notified = true;
         return;
@@ -1013,6 +995,14 @@ void JobManager::cleanup_finished_jobs(bool at_prompt) {
         remove_finished_job(job_id);
     }
     allow_deferred_notifications = false;
+}
+
+// The jobs builtin can still list the jobs of the parent.
+void JobManager::discard_wait_statuses() {
+    completed_pid_statuses.clear();
+    for (const auto& [id, job] : jobs) {
+        job->waitable = false;
+    }
 }
 
 // gate editor typeahead using the current foreground job's stdin-signal state.

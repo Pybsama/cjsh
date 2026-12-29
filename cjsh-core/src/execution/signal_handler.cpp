@@ -771,7 +771,7 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
     }
 
     SignalState& state = s_signal_states[signum];
-    // The shell needs its SIGCHLD handler to wait for child processes. As in dash, a script
+    // The shell needs its SIGCHLD handler to wait for child processes. A script
     // that ignores or resets CHLD does not change the handler.
     if (signum == SIGCHLD && disp != SignalDisposition::TRAPPED) {
         install_signal_handler(signum, nullptr, true, true);
@@ -912,8 +912,8 @@ void SignalHandler::process_trapped_signal(int signum) {
     if (!trap_manager_has_trap(signum)) {
         return;
     }
-    // A signal that arrives while a trap action runs starts its action in that action, as in
-    // dash and Bash. As in Bash, WINCH and CHLD do not start their action again in that action.
+    // A signal that arrives while a trap action runs starts its action in that action, as in Bash.
+    // As in Bash, WINCH and CHLD do not start their action again in that action.
     if ((signum == SIGWINCH || signum == SIGCHLD) &&
         std::find(g_running_traps.begin(), g_running_traps.end(), signum) !=
             g_running_traps.end()) {
@@ -927,7 +927,7 @@ void SignalHandler::process_trapped_signal(int signum) {
         }
         return;
     }
-    // dash and Bash crash when the actions nest without end.
+    // Bash crashes when the actions nest without end.
     if (cjsh_env::stack_nearly_exhausted()) {
         throw InterpreterError("trap: maximum nesting depth exceeded",
                                InterpreterError::Kind::Nesting);
@@ -1413,7 +1413,7 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
     }
 
     SignalProcessingResult result{};
-    // The trap actions of this call. dash and Bash run them in signal number order.
+    // The trap actions of this call. Bash runs them in signal number order.
     std::vector<int> trapped;
     if (run_deferred) {
         trapped = std::exchange(g_deferred_traps, {});

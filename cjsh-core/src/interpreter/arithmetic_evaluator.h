@@ -73,15 +73,15 @@ class ArithmeticEvaluator {
     ArithmeticEvaluator(void* context, FastVariableReader var_reader, FastVariableWriter var_writer,
                         FastTargetResolver target_resolver = nullptr);
     struct FloatingPoint {
-        bool zsh = false;
         std::function<long long(std::string_view, std::optional<double>&)> read;
         std::function<void(std::string_view, double)> write;
         std::optional<double> result;
+        int literal_base = 0;
     };
     static long long integer(double value);
     static std::optional<unsigned long long> zsh_literal(std::string_view digits, int base,
                                                          bool unsigned_value);
-    long long evaluate(std::string_view expr, FloatingPoint* floating = nullptr, bool dash = false);
+    long long evaluate(std::string_view expr, FloatingPoint* floating = nullptr);
 
    private:
     enum class Op : std::uint8_t {
@@ -132,13 +132,6 @@ class ArithmeticEvaluator {
         std::uint8_t len = 0;
 
         int precedence() const;
-        bool apply_dash_rules() {
-            if (op == Op::Inc || op == Op::Dec) {
-                op = op == Op::Inc ? Op::Add : Op::Sub;
-                len = 1;
-            }
-            return op != Op::Pow && op != Op::Comma;
-        }
     };
 
     // A result and, for a plain variable reference, the name that can take an assignment.
@@ -152,7 +145,6 @@ class ArithmeticEvaluator {
     };
 
     FloatingPoint* floating_ = nullptr;
-    bool dash_ = false;
     bool active_ = false;
     Value combine(Op op, const Value& a, const Value& b);
     void store(std::string_view name, const Value& value);

@@ -471,7 +471,7 @@ else
 fi
 
 # A builtin that writes to a closed stdout fails with status 1, and later builtin
-# output still appears (bash and dash agree).
+# output still appears.
 for dialect in "" --posix; do
     OUT=$("$CJSH_PATH" $dialect -c 'echo a >&-; echo "rc=$?"; echo b; echo c >&2' 2>&1 | grep -v 'write error')
     if [ "$OUT" = "rc=1
@@ -514,7 +514,7 @@ for dialect in "" --posix; do
 done
 
 # test follows the POSIX rules for one to four arguments, always parses both sides
-# of -a and -o, and reads integers strictly (bash and dash agree).
+# of -a and -o, and reads integers strictly.
 RULES_SCRIPT=$(mktemp "${TMPDIR:-/tmp}/cjsh-test-rules.XXXXXX")
 cat > "$RULES_SCRIPT" <<'EOF_RULES'
 for args in "''|-a|''|-o|x" "-n" "-f" "!" "(|=|(" "--help" "!|=|!" "5abc|-eq|5" "abc|-eq|0" "1|-eq|99999999999999999999" "(|x"; do

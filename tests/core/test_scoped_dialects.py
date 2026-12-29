@@ -42,8 +42,6 @@ PROBES = {
     "cjsh": ('false | true; printf "<%s>\\n" "$PIPESTATUS"', "<1 0>"),
     "posix": ('printf "posix=%s\\n" "$POSIXLY_CORRECT"', "posix=1"),
     "bash": ('a=(red blue); echo "${BASH_VERSINFO[0]}:${a[1]}"', "5:blue"),
-    "dash": ('i=3; echo "$((++i)):$i"', "3:3"),
-    "ksh93": ('print -r -- "$((1.5 + 0.25))"', "1.75"),
     "zsh": ('a=(red blue); print -r -- "${a[1]}"', "red"),
 }
 
@@ -77,7 +75,7 @@ def check_transitions(check):
 
         check(f"inherit {target} in subshell and command substitution",
               f"cjshopt dialect eval {target} " +
-              quote(f'({STATUS}; cjshopt dialect dash); echo "$({STATUS})"; {STATUS}') +
+              quote(f'({STATUS}; cjshopt dialect {session}); echo "$({STATUS})"; {STATUS}') +
               f"; {STATUS}", (target + "\n") * 3 + session + "\n", session)
 
         check(f"change active dialect to {target} inside a scope",
@@ -86,7 +84,7 @@ def check_transitions(check):
               frame(target) + frame(session), session)
 
         reader = 'unset got; echo line | read got; echo "<${got-unset}>"'
-        expected = "<line>" if target in ("ksh93", "zsh") else "<unset>"
+        expected = "<line>" if target == "zsh" else "<unset>"
         check(f"read in the final pipeline stage in {target}",
               f"cjshopt dialect eval {target} {quote(reader)}; {STATUS}",
               f"{expected}\n{session}\n", session)
@@ -104,15 +102,13 @@ def check_transitions(check):
               target + "\n" + "".join(f"<{value}>\n" for value in args) +
               f"rc=19\n{session}\n", session)
 
-        # The dash dialect keeps the caller's positional parameters for a dot script.
         contents = (f'{STATUS}; printf "%s:<%s>:<%s>\\n" "$#" "$1" "$2"; '
                     f'{definition}; return 23; echo unreachable')
-        positions = "1:<outer>:<>" if target == "dash" else "2:<a b>:<>"
         check(f"source {target} with return and sticky definition",
               f"set -- outer; printf '%s\\n' {quote(contents)} > './script file'; "
               f"cjshopt dialect source {target} -- './script file' 'a b' ''; {RESULT}; "
               f'echo "$#:$1"; later; {RESULT}',
-              f"{target}\n{positions}\nrc=23\n{session}\n1:outer\n"
+              f"{target}\n2:<a b>:<>\nrc=23\n{session}\n1:outer\n"
               f"{target}\n{result}\nrc=17\n{session}\n", session)
 
         for inner in PROBES:
@@ -163,16 +159,18 @@ def check_builtin_forms(check):
                       f"{command} {option} -- -probe; {RESULT}",
                       f"{target}\nrc=0\ncjsh\n")
 
-    for session in ("bash", "ksh93", "zsh", "posix", "dash"):
+    for session in ("bash", "zsh", "posix"):
         for name in ("eval", "source", "."):
             command = f"{name} --dialect cjsh " + ("echo bad" if name == "eval" else "./helper")
             script = f"echo 'echo bad' > helper; {command}; {RESULT}"
-            if session in ("posix", "dash") and name == ".":
+            if session == "posix" and name == ".":
                 check(command, script, "", session, status=2, error="invalid option")
             elif session == "posix" and name == "source":
                 check(command, script, "", session, status=2, error="POSIX009")
-            elif session in ("posix", "dash"):
+            elif session == "posix":
                 check(command, script, f"rc=127\n{session}\n", session, error="command not found")
+            elif session == "zsh" and name == "eval":
+                check(command, script, "rc=127\nzsh\n", session, error="--dialect: command not found")
             else:
                 check(command, script, f"rc=2\n{session}\n", session, error="invalid option")
 
@@ -267,8 +265,7 @@ def check_operands_and_errors(check):
 def check_process_exports(check):
     observe = 'echo "shell=<${probe-absent}>"; printenv probe || echo absent'
     for session, target in product(PROBES, repeat=2):
-        function = "function scoped { typeset" if target == "ksh93" else "scoped() { local"
-        body = (f'{function} probe="in scope"; export probe; {STATUS}; {observe}; '
+        body = (f'scoped() {{ local probe="in scope"; export probe; {STATUS}; {observe}; '
                 'probe=prefix printenv probe; return 7; }')
         for value in (None, "", "two words"):
             setup = "unset probe" if value is None else f"export probe={quote(value)}"
@@ -281,9 +278,9 @@ def check_process_exports(check):
 
 
 def check_posixly_correct(check):
-    for session in ("cjsh", "bash", "dash", "ksh93", "zsh"):
+    for session in ("cjsh", "bash", "zsh"):
         check("a non-POSIX scope shares an ordinary assignment",
-              "POSIXLY_CORRECT=before; cjshopt dialect eval dash 'POSIXLY_CORRECT=after'; "
+              "POSIXLY_CORRECT=before; cjshopt dialect eval zsh 'POSIXLY_CORRECT=after'; "
               'echo "$POSIXLY_CORRECT"', "after\n", session)
         for value in ("", "caller value"):
             setup = f"export POSIXLY_CORRECT={quote(value)}; "
@@ -292,10 +289,10 @@ def check_posixly_correct(check):
             check(f"restore POSIXLY_CORRECT={value!r} after a runtime switch",
                   setup + f"cjshopt dialect eval bash {quote('cjshopt dialect posix; ' + observe)}; "
                   + observe, "posix\nposix=1\n1\n" + original, session)
-            nested = observe + f"; cjshopt dialect eval dash {quote(observe)}; " + observe
+            nested = observe + f"; cjshopt dialect eval zsh {quote(observe)}; " + observe
             check(f"preserve POSIXLY_CORRECT={value!r} across nested scopes",
                   setup + f"cjshopt dialect eval posix {quote(nested)}; " + observe,
-                  f"posix\nposix=1\n1\ndash\nposix={value}\n{value}\nposix\nposix=1\n1\n" +
+                  f"posix\nposix=1\n1\nzsh\nposix={value}\n{value}\nposix\nposix=1\n1\n" +
                   original, session)
         check("a temporary POSIX scope preserves a readonly variable",
               f"readonly POSIXLY_CORRECT=caller; cjshopt dialect eval posix '{FRAME}'; "
@@ -318,14 +315,14 @@ def check_posixly_correct(check):
         check("repeated switches in one scope restore the exported value",
               "export POSIXLY_CORRECT=caller; cjshopt dialect eval bash "
               "'cjshopt dialect posix; printenv POSIXLY_CORRECT; "
-              "cjshopt dialect dash; printenv POSIXLY_CORRECT; "
+              "cjshopt dialect zsh; printenv POSIXLY_CORRECT; "
               "cjshopt dialect posix; printenv POSIXLY_CORRECT'; "
               "printenv POSIXLY_CORRECT; POSIXLY_CORRECT=updated; printenv POSIXLY_CORRECT",
               "1\ncaller\n1\ncaller\nupdated\n", session)
 
     check("restore a floating-point variable and its precision after POSIX evaluation",
           "typeset -F 3 POSIXLY_CORRECT=3.5; cjshopt dialect eval posix true; "
-          'POSIXLY_CORRECT+=1.25; echo "$POSIXLY_CORRECT"', "4.750\n", "ksh93")
+          'POSIXLY_CORRECT+=1.25; echo "$POSIXLY_CORRECT"', "4.750\n", "zsh")
     check("a local readonly declaration still protects the local variable",
           "POSIXLY_CORRECT=before; f() { local POSIXLY_CORRECT=localvalue; "
           "cjshopt dialect eval posix 'readonly POSIXLY_CORRECT'; "
@@ -335,13 +332,13 @@ def check_posixly_correct(check):
           "set -a; cjshopt dialect eval posix 'printenv POSIXLY_CORRECT'; set +a; "
           'printenv POSIXLY_CORRECT || echo absent; echo "${POSIXLY_CORRECT-hidden}"',
           "1\nabsent\nhidden\n")
-    for session in ("cjsh", "bash", "dash", "zsh"):
+    for session in ("cjsh", "bash", "zsh"):
         check("a local POSIXLY_CORRECT cannot replace the global value",
               "POSIXLY_CORRECT=global; f() { local POSIXLY_CORRECT=localvalue; "
               "cjshopt dialect eval posix ':'; echo \"$POSIXLY_CORRECT\"; }; "
               'f; echo "$POSIXLY_CORRECT"', "localvalue\nglobal\n", session)
 
-    for session in ("cjsh", "bash", "ksh93", "zsh"):
+    for session in ("cjsh", "bash", "zsh"):
         for commands in (FRAME, f"{FRAME}; cjshopt dialect eval bash true; {FRAME}"):
             call = f"cjshopt dialect eval posix {quote(commands)}; "
             expected = frame("posix") * commands.count(STATUS)
@@ -364,62 +361,53 @@ def check_posixly_correct(check):
 def check_pipestatus(check):
     check("restore the caller's precision after a Bash pipeline",
           "typeset -F 3 PIPESTATUS=3.5; cjshopt dialect eval bash 'true | false'; "
-          'PIPESTATUS+=1.25; echo "$PIPESTATUS"', "4.750\n", "ksh93")
-    for session in ("dash", "ksh93", "zsh"):
-        check("a readonly declaration for the temporary Bash array stays in its scope",
-              "PIPESTATUS=outer; cjshopt dialect eval bash 'readonly PIPESTATUS'; "
-              'echo "$PIPESTATUS"; PIPESTATUS=next; echo "$PIPESTATUS"',
-              "outer\nnext\n", session)
-        check("a Bash callback cannot remove the caller's readonly declaration",
-              "readonly PIPESTATUS=caller; cjshopt dialect eval bash 'f() { true | false; }'; f; "
-              '(PIPESTATUS=other) 2>/dev/null || echo blocked; echo "$PIPESTATUS"',
-              "blocked\ncaller\n", session)
-        check("a scoped typeset +r cannot unlock the caller's PIPESTATUS",
-              "readonly PIPESTATUS=caller; cjshopt dialect eval bash "
-              "'cjshopt dialect zsh; typeset +r PIPESTATUS'; "
-              '(PIPESTATUS=other) 2>/dev/null || echo blocked; echo "$PIPESTATUS"',
-              "blocked\ncaller\n", session)
-        check("a scope without pipeline status updates shares an ordinary assignment",
-              "PIPESTATUS=before; cjshopt dialect eval zsh 'PIPESTATUS=after'; "
-              'echo "$PIPESTATUS"', "after\n", session)
-        for target in ("cjsh", "posix", "bash"):
-            local = "function f { typeset" if session == "ksh93" else "f() { local"
-            check(f"a local PIPESTATUS does not replace the global value after {target}",
-                  f"PIPESTATUS=global; {local} PIPESTATUS=localvalue; "
-                  f"cjshopt dialect eval {target} 'true | false'; "
-                  'echo "$PIPESTATUS"; }; f; echo "$PIPESTATUS"', "localvalue\nglobal\n", session)
-            check(f"restore exported PIPESTATUS after {target}",
-                  f"export PIPESTATUS=caller; cjshopt dialect eval {target} 'true | false'; "
-                  "printenv PIPESTATUS; PIPESTATUS=updated; printenv PIPESTATUS",
-                  "caller\nupdated\n", session)
-            for value in (None, "", "two words"):
-                setup = "unset PIPESTATUS" if value is None else "PIPESTATUS=" + quote(value)
-                result = "unset" if value is None else value
-                for scoped, switch in ((target, ""), (session, f"cjshopt dialect {target}; ")):
-                    commands = switch + "true | false; echo rc=$?"
-                    check(f"preserve PIPESTATUS={value!r} across {scoped} / {target}",
-                          f"{setup}; cjshopt dialect eval {scoped} {quote(commands)}; "
-                          'echo "<${PIPESTATUS-unset}>"',
-                          f"rc=1\n<{result}>\n", session)
+          'PIPESTATUS+=1.25; echo "$PIPESTATUS"', "4.750\n", "zsh")
+    check("a readonly declaration for the temporary Bash array stays in its scope",
+          "PIPESTATUS=outer; cjshopt dialect eval bash 'readonly PIPESTATUS'; "
+          'echo "$PIPESTATUS"; PIPESTATUS=next; echo "$PIPESTATUS"',
+          "outer\nnext\n", "zsh")
+    check("a Bash callback cannot remove the caller's readonly declaration",
+          "readonly PIPESTATUS=caller; cjshopt dialect eval bash 'f() { true | false; }'; f; "
+          '(PIPESTATUS=other) 2>/dev/null || echo blocked; echo "$PIPESTATUS"',
+          "blocked\ncaller\n", "zsh")
+    check("a scoped typeset +r cannot unlock the caller's PIPESTATUS",
+          "readonly PIPESTATUS=caller; cjshopt dialect eval bash "
+          "'cjshopt dialect zsh; typeset +r PIPESTATUS'; "
+          '(PIPESTATUS=other) 2>/dev/null || echo blocked; echo "$PIPESTATUS"',
+          "blocked\ncaller\n", "zsh")
+    check("a scope without pipeline status updates shares an ordinary assignment",
+          "PIPESTATUS=before; cjshopt dialect eval zsh 'PIPESTATUS=after'; "
+          'echo "$PIPESTATUS"', "after\n", "zsh")
+    for target in ("cjsh", "posix", "bash"):
+        check(f"a local PIPESTATUS does not replace the global value after {target}",
+              f"PIPESTATUS=global; f() {{ local PIPESTATUS=localvalue; "
+              f"cjshopt dialect eval {target} 'true | false'; "
+              'echo "$PIPESTATUS"; }; f; echo "$PIPESTATUS"', "localvalue\nglobal\n", "zsh")
+        check(f"restore exported PIPESTATUS after {target}",
+              f"export PIPESTATUS=caller; cjshopt dialect eval {target} 'true | false'; "
+              "printenv PIPESTATUS; PIPESTATUS=updated; printenv PIPESTATUS",
+              "caller\nupdated\n", "zsh")
+        for value in (None, "", "two words"):
+            setup = "unset PIPESTATUS" if value is None else "PIPESTATUS=" + quote(value)
+            result = "unset" if value is None else value
+            for scoped, switch in ((target, ""), ("zsh", f"cjshopt dialect {target}; ")):
+                commands = switch + "true | false; echo rc=$?"
+                check(f"preserve PIPESTATUS={value!r} across {scoped} / {target}",
+                      f"{setup}; cjshopt dialect eval {scoped} {quote(commands)}; "
+                      'echo "<${PIPESTATUS-unset}>"',
+                      f"rc=1\n<{result}>\n", "zsh")
 
-    for session in ("ksh93", "zsh"):
-        for target in ("cjsh", "posix", "bash"):
-            call = f"cjshopt dialect eval {target} 'true | false'; "
-            # Zsh fills the gaps between the first and last elements.
-            count = 9 if session == "zsh" else 2
-            check(f"preserve sparse PIPESTATUS after {target}",
-                  "PIPESTATUS[3]=three; PIPESTATUS[9]=nine; " + call +
-                  'echo "${PIPESTATUS[3]}:${PIPESTATUS[9]}:${#PIPESTATUS[@]}"',
-                  f"three:nine:{count}\n", session)
-            check(f"preserve associative PIPESTATUS after {target}",
-                  "typeset -A PIPESTATUS; PIPESTATUS[one]=first; PIPESTATUS[two]=last; " + call +
-                  'echo "${PIPESTATUS[one]}:${PIPESTATUS[two]}:${#PIPESTATUS[@]}"',
-                  "first:last:2\n", session)
-            if session == "ksh93":
-                check(f"preserve a PIPESTATUS name reference after {target}",
-                      "value=outer; typeset -n PIPESTATUS=value; " + call +
-                      'echo "$value"; value=updated; echo "$PIPESTATUS"',
-                      "outer\nupdated\n", session)
+    for target in ("cjsh", "posix", "bash"):
+        call = f"cjshopt dialect eval {target} 'true | false'; "
+        # Zsh fills the gaps between the first and last elements.
+        check(f"preserve sparse PIPESTATUS after {target}",
+              "PIPESTATUS[3]=three; PIPESTATUS[9]=nine; " + call +
+              'echo "${PIPESTATUS[3]}:${PIPESTATUS[9]}:${#PIPESTATUS[@]}"',
+              "three:nine:9\n", "zsh")
+        check(f"preserve associative PIPESTATUS after {target}",
+              "typeset -A PIPESTATUS; PIPESTATUS[one]=first; PIPESTATUS[two]=last; " + call +
+              'echo "${PIPESTATUS[one]}:${PIPESTATUS[two]}:${#PIPESTATUS[@]}"',
+              "first:last:2\n", "zsh")
 
 
 def check_options(check):
@@ -484,12 +472,10 @@ def check_directories(check):
             'cd -L file/.. 2>/dev/null; echo "file=$?"; '
             'cd -P missing/.. 2>/dev/null || echo rejected')
     for session, target in product(PROBES, repeat=2):
-        # Dash removes a logical parent step before it checks the directory.
-        code = 0 if target == "dash" else 1
         check(f"{target} cd follows its own parent rules and keeps the new directory",
               f"{setup}cjshopt dialect eval {target} {quote(body)}; "
               f'[ "$PWD" = "$physical/nested/real" ] && echo kept; {STATUS}',
-              f"literal\nlogical\nphysical\nmissing={code}\nfile={code}\nrejected\nkept\n{session}\n",
+              f"literal\nlogical\nphysical\nmissing=1\nfile=1\nrejected\nkept\n{session}\n",
               session)
 
 
@@ -600,7 +586,7 @@ def check_zsh_blocks(check):
 
 def check_definitions(check):
     # Grow the stack, unwind it, and call the same definitions again.
-    modes = list(PROBES) * 4
+    modes = list(PROBES) * 6
     definitions = []
     for index, mode in enumerate(modes):
         child = f"level_{index + 1}" if index + 1 < len(modes) else ":"
@@ -616,7 +602,7 @@ def check_definitions(check):
           f"cjshopt dialect eval bash 'f() {{ {STATUS}; }}'; "
           f"cjshopt dialect eval zsh 'f() {{ {STATUS}; }}'; f; cjshopt dialect functions; "
           f"f() {{ {STATUS}; }}; f; cjshopt dialect functions; "
-          "cjshopt dialect eval dash 'f() { :; }'; unset -f f; cjshopt dialect functions",
+          "cjshopt dialect eval zsh 'f() { :; }'; unset -f f; cjshopt dialect functions",
           "zsh\nf: zsh\ncjsh\n")
     check("new definitions in a sticky function inherit its context",
           f"cjshopt dialect eval zsh 'install() {{ made() {{ {STATUS}; }}; }}'; "
@@ -624,8 +610,8 @@ def check_definitions(check):
           "zsh\nmade: zsh\ncjsh\n")
     check("sticky context survives a session switch",
           f"cjshopt dialect eval bash 'f() {{ {STATUS}; }}'; "
-          f"cjshopt dialect zsh; f; {STATUS}; cjshopt dialect dash; f; {STATUS}",
-          "bash\nzsh\nbash\ndash\n")
+          f"cjshopt dialect zsh; f; {STATUS}; cjshopt dialect posix; f; {STATUS}",
+          "bash\nzsh\nbash\nposix\n")
     check("sticky exit trap keeps the defining dialect",
           f"cjshopt dialect eval bash {quote('trap ' + quote(STATUS) + ' EXIT')}; "
           f"{STATUS}; exit 7", "cjsh\nbash\n", status=7)

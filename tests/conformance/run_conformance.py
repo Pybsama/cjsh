@@ -49,7 +49,6 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT_DIALECTS = ('dash', 'ksh93', 'zsh')
 
 
 def read_pins():
@@ -206,7 +205,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('suite', choices=['oils', 'yash'])
     ap.add_argument('--cjsh', required=True)
-    ap.add_argument('--dialect', choices=['native', 'posix', 'bash', *SCRIPT_DIALECTS], required=True)
+    ap.add_argument('--dialect', choices=['native', 'posix', 'bash', 'zsh'], required=True)
     ap.add_argument('--suite-dir', required=True)
     ap.add_argument('--work', required=True)
     ap.add_argument('--locale', default='en_US.UTF-8')
@@ -220,19 +219,16 @@ def main():
         ap.error('Only Oils supports --dialect bash.')
     if a.report_only and a.update:
         ap.error('--report-only cannot be combined with --update')
-    script = a.dialect in SCRIPT_DIALECTS
-    if script and not a.report_only:
-        ap.error('Use --report-only for dash, ksh93, and zsh.')
+    if a.dialect == 'zsh' and not a.report_only:
+        ap.error('Use --report-only for Zsh.')
     reference = None
     if a.reference:
-        if not script or a.suite != 'oils':
-            ap.error('Use --reference with Oils and the dash, ksh93, or zsh dialect.')
+        if a.dialect != 'zsh' or a.suite != 'oils':
+            ap.error('Use --reference with Oils and the Zsh dialect.')
         path = shutil.which(a.reference)
         if not path:
             ap.error(f'Cannot execute the reference shell {a.reference}.')
-        reference = [os.path.abspath(path)]
-        if a.dialect == 'zsh':
-            reference.append('-f')
+        reference = [os.path.abspath(path), '-f']
 
     check_pin(a.suite, a.suite_dir)
     label = 'cjsh' if a.dialect == 'native' else 'cjsh_' + a.dialect
@@ -242,7 +238,7 @@ def main():
     # On macOS a new file takes the group of its directory, and /tmp belongs to
     # wheel. Use the effective group so that test -G sees the shell's group.
     os.chown(a.work, -1, os.getegid())
-    if script:
+    if a.dialect == 'zsh':
         # A script that invokes "$SH" must keep the dialect in the child shell.
         link = os.path.abspath(os.path.join(a.work, a.dialect))
         os.symlink(os.path.abspath(a.cjsh), link)

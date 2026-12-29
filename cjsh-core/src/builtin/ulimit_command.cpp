@@ -398,9 +398,8 @@ bool parse_numeric_limit(const std::string& input, const OptionDescriptor& entry
     }
 
     const auto multiplier = static_cast<unsigned long long>(multiplier_of(entry));
-    const bool dash_file_limit_wrap = config::is_dash_mode() && entry.resource == RLIMIT_FSIZE;
-    if (!dash_file_limit_wrap &&
-        base > std::numeric_limits<unsigned long long>::max() / multiplier) {
+
+    if (base > std::numeric_limits<unsigned long long>::max() / multiplier) {
         errno = ERANGE;
         return false;
     }
@@ -459,8 +458,7 @@ int handle_unsupported_option(const OptionDescriptor& entry) {
 }  // namespace
 
 int ulimit_command(const std::vector<std::string>& args) {
-    if (!config::is_dash_mode() &&
-        builtin_handle_help(args, ulimit_help_text(), BuiltinHelpScanMode::AnyArgument)) {
+    if (builtin_handle_help(args, ulimit_help_text(), BuiltinHelpScanMode::AnyArgument)) {
         return 0;
     }
 
@@ -524,9 +522,6 @@ int ulimit_command(const std::vector<std::string>& args) {
             break;
         }
         if (!arg.empty() && arg.rfind("--", 0) == 0 && arg.size() > 2) {
-            if (config::is_dash_mode()) {
-                return handle_unknown_option("--");
-            }
             std::string long_opt = arg.substr(2);
             if (long_opt == "all") {
                 all_flag = true;
@@ -551,7 +546,7 @@ int ulimit_command(const std::vector<std::string>& args) {
     }
 
     if (all_flag) {
-        // dash, ksh, and yash reject an operand here. Bash ignores it.
+        // yash rejects an operand here. Bash ignores it.
         if (config::is_posix_mode() && idx < args.size()) {
             print_error({ErrorType::INVALID_ARGUMENT, "ulimit", "too many arguments", {}});
             return 2;

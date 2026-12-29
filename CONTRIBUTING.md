@@ -28,7 +28,7 @@
 
 # Contributing to CJ's Shell
 
-Thanks for contributing to `cjsh`. The most useful pull requests are focused, tested locally, and accompanied by the documentation updates needed to explain behavior changes.
+Thanks for contributing to `cjsh`. The most useful pull requests are focused, tested locally, and accompanied by the documentation updates needed to explain behavior changes. If you find `cjsh` useful, consider starring the repository on GitHub.
 
 ## Before You Start
 
@@ -156,7 +156,12 @@ The script does not modify sources or the build's compilation database.
 It also rejects deferral markers (`todo:`, `fixme:`, `shortcut:`, `ponytail:`, `TODO`, `FIXME`) in those files.
 Implement the complete behavior and do not record a known limit in a comment.
 
-It supplies the macOS SDK paths when using Homebrew LLVM. Use `--build-dir build/debug`
+Keep each C or C++ source file and header under `cjsh-core/src/` at 2,000 lines or fewer.
+All lint modes count blank lines, comments, and the last line even without a final newline.
+`CORE_LINE_EXCEPTIONS` in `tests/lint.py` caps the remaining large files at their current sizes.
+Lower the cap when a file shrinks. Remove the entry when the file meets the limit or you delete it.
+
+The lint script sets the macOS SDK paths for Homebrew LLVM. Use `--build-dir build/debug`
 to analyze the debug configuration, and `--jobs 4` to limit parallel workers.
 `--clang-format` and `--clang-tidy` select specific tool executables. For example:
 
@@ -256,12 +261,28 @@ Run the browser tests after you change an image, the startup files, or the termi
 
 ## Pull Requests
 
-When opening a pull request:
+Complete the pull request template in [.github/pull_request_template.md](.github/pull_request_template.md).
 
-- Explain the user-visible change and why it is needed.
-- List the commands you ran locally.
-- Note any platform-specific testing you performed.
-- Include screenshots or terminal recordings for prompt, editing, highlighting, or other UI-facing changes when helpful.
+- Link the related issue when an issue exists.
+- Explain the user-visible change and the reason for it.
+- List the build, test, and lint commands that you ran locally.
+- Note any platform-specific testing that you ran.
+- Disclose any AI tools or agents that helped write the pull request.
+- Include screenshots or terminal recordings for prompt, editing, highlighting, or other UI changes when helpful.
+
+### AI-Assisted and Automated Contributions
+
+We welcome AI-assisted and automated pull requests that meet the same quality bar as human contributions.
+
+- Target an open, scoped code or documentation issue.
+- Do not open a pull request for a discussion, question, or brainstorming issue unless a maintainer asks for one.
+- Follow the build, lint, and test rules in this guide.
+- Include a regression test that fails without the change and passes with the change.
+- Run local formatting, lint, and targeted tests, and report the exact commands in the pull request.
+- Disclose AI assistance in the pull request template and note whether a human reviewed the patch.
+- Keep the diff focused on the linked issue.
+
+Maintainers close pull requests that lack tests, ignore issue scope, leak raw agent logs, or target non-code threads.
 
 ## Continuous Integration
 

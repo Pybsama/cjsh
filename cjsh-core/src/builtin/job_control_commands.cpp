@@ -479,8 +479,7 @@ int jobs_command(const std::vector<std::string>& args) {
 }
 
 int wait_command(const std::vector<std::string>& args) {
-    if (!config::is_dash_mode() &&
-        builtin_handle_help(args,
+    if (builtin_handle_help(args,
                             {"Usage: wait [-fn] [-p VARNAME] [ID ...]",
                              "Wait for specified jobs or processes. Without IDs, wait for all.",
                              "  -f          Wait for termination instead of a stop",
@@ -495,11 +494,9 @@ int wait_command(const std::vector<std::string>& args) {
     bool wait_next = false;
     bool force_completion = false;
     std::string result_variable;
-    const bool dash = config::is_dash_mode();
-    const bool ksh = config::is_ksh_mode();
+
     const bool zsh = config::is_zsh_mode();
-    if ((dash || ksh || zsh) && args.size() > 1 && args[1].size() > 1 && args[1].front() == '-' &&
-        args[1] != "--") {
+    if (zsh && args.size() > 1 && args[1].size() > 1 && args[1].front() == '-' && args[1] != "--") {
         print_error({ErrorType::INVALID_ARGUMENT, "wait", "invalid operand: " + args[1], {}});
         return zsh ? 127 : 2;
     }
@@ -507,9 +504,7 @@ int wait_command(const std::vector<std::string>& args) {
     std::vector<BuiltinParsedShortOption> options;
     if (!builtin_parse_short_options_ex(
             args, operand_index, "wait",
-            [](char option) {
-                return !config::is_dash_mode() && (option == 'n' || option == 'f' || option == 'p');
-            },
+            [](char option) { return (option == 'n' || option == 'f' || option == 'p'); },
             [](char option) { return option == 'p'; }, options)) {
         return 2;
     }
@@ -548,13 +543,23 @@ int wait_command(const std::vector<std::string>& args) {
         int error_status{0};
     };
     std::vector<WaitTarget> targets;
-    // Bash returns 1 for an operand that is not a process ID or a job. Dash returns 2.
-    const int invalid_status = (config::is_bash_mode() || ksh) ? 1 : zsh ? 127 : 2;
+    // Bash returns 1 for an operand that is not a process ID or a job.
+    const int invalid_status = config::is_bash_mode() ? 1 : zsh ? 127 : 2;
     // POSIX reads an unknown process as one that ended with status 127, without a message.
     const auto unknown_child = [](const std::string& operand) {
-        if (!config::is_posix_mode() && !config::is_ksh_mode()) {
+        if (!config::is_posix_mode()) {
             print_error(
                 {ErrorType::RUNTIME_ERROR, "wait", operand + ": not a child of this shell", {}});
+        }
+    };
+
+    const auto add_job = [&](const std::shared_ptr<JobControlJob>& job,
+                             const std::string& operand) {
+        if (job->waitable) {
+            targets.push_back({job, -1, operand});
+        } else if (!operand.empty()) {
+            unknown_child(operand);
+            targets.push_back({nullptr, -1, operand, 127});
         }
     };
 
@@ -564,21 +569,17 @@ int wait_command(const std::vector<std::string>& args) {
             auto resolved =
                 job_control_helpers::resolve_control_job_target({"wait", operand}, job_manager);
             if (!resolved) {
-                if (!ksh) {
-                    targets.push_back({nullptr, -1, operand, dash ? 2 : 127});
-                }
+                targets.push_back({nullptr, -1, operand, 127});
                 continue;
             }
-            targets.push_back({resolved->job, -1, operand});
+            add_job(resolved->job, operand);
             continue;
         }
 
         auto parsed_pid = job_control_helpers::parse_pid_specifier(operand);
         if (parsed_pid && *parsed_pid == 0) {
             // No process has the ID 0.
-            if (ksh) {
-                continue;
-            }
+
             unknown_child(operand);
             targets.push_back({nullptr, -1, operand, 127});
             continue;
@@ -592,7 +593,7 @@ int wait_command(const std::vector<std::string>& args) {
             continue;
         }
         if (auto job = job_manager.get_job_by_pid_or_pgid(*parsed_pid)) {
-            targets.push_back({job, -1, operand});
+            add_job(job, operand);
         } else {
             targets.push_back({nullptr, *parsed_pid, operand});
         }
@@ -601,7 +602,7 @@ int wait_command(const std::vector<std::string>& args) {
     const bool had_operands = operand_index < args.size();
     if (!had_operands) {
         for (const auto& job : job_manager.get_all_jobs()) {
-            targets.push_back({job, -1, {}});
+            add_job(job, {});
         }
     }
 
@@ -617,9 +618,6 @@ int wait_command(const std::vector<std::string>& args) {
         }
         const JobState state = job->state.load(std::memory_order_relaxed);
         if (state == JobState::DONE || state == JobState::TERMINATED) {
-            if (dash && !config::interactive_mode) {
-                return;  // dash retains the job for repeated waits until the next launch.
-            }
             // A script gets no other notice. Like Bash, omit the usual SIGTERM.
             if (state == JobState::TERMINATED && !config::interactive_mode &&
                 !config::is_posix_mode() && job->termination_signal != SIGTERM) {
@@ -759,7 +757,7 @@ int wait_command(const std::vector<std::string>& args) {
     for (const auto& target : targets) {
         if (target.error_status != 0) {
             last_exit_status = target.error_status;
-            // Like dash, POSIX mode stops at an operand that is not a number.
+            // POSIX mode stops at an operand that is not a number.
             if (config::is_posix_mode() && last_exit_status == invalid_status) {
                 return last_exit_status;
             }
@@ -784,8 +782,9 @@ int wait_command(const std::vector<std::string>& args) {
             }
             last_exit_status = *result;
             publish_waited_id(target.job->pgid);
-            const bool keep_pid = (!had_operands && (ksh || zsh)) ||
-                                  (zsh && !target.operand.empty() && target.operand.front() == '%');
+            const bool keep_pid =
+                zsh &&
+                (!had_operands || (!target.operand.empty() && target.operand.front() == '%'));
             finish_job(target.job, keep_pid);
             continue;
         }
@@ -1096,8 +1095,7 @@ int kill_command(const std::vector<std::string>& args) {
 
         int signal = SIGTERM;
         size_t start_index = 1;
-        const bool dash = config::is_dash_mode();
-        const bool ksh = config::is_ksh_mode();
+
         const bool zsh = config::is_zsh_mode();
 
         if (!args[1].empty() && args[1][0] == '-') {
@@ -1116,23 +1114,22 @@ int kill_command(const std::vector<std::string>& args) {
                 // POSIX: kill -l N names the signal for a number or an exit status
                 // above 128, and kill -l NAME prints its number.
                 int status = 0;
-                const size_t end = dash ? first_operand + 1 : args.size();
-                for (size_t i = first_operand; i < end; ++i) {
+                for (size_t i = first_operand; i < args.size(); ++i) {
                     const std::string& operand = args[i];
                     int number = 0;
                     if (numeric_utils::parse_int_strict(operand, number)) {
-                        if ((ksh || zsh) && number >= 0) {
+                        if (zsh && number >= 0) {
                             const int code = number & 127;
                             if (code == 0) {
-                                std::cout << (ksh ? "EXIT" : operand) << '\n';
+                                std::cout << operand << '\n';
                             } else if (code == 127) {
-                                std::cout << (ksh ? "ERR" : "0") << '\n';
+                                std::cout << "0" << '\n';
                             } else {
                                 std::cout << SignalHandler::signal_to_name(code, true) << '\n';
                             }
                             continue;
                         }
-                        if (number == 0 && !dash) {
+                        if (number == 0) {
                             std::cout << "EXIT\n";
                             continue;
                         }
@@ -1141,11 +1138,7 @@ int kill_command(const std::vector<std::string>& args) {
                             std::cout << SignalHandler::signal_to_name(number, true) << '\n';
                             continue;
                         }
-                    } else if (ksh &&
-                               (operand == "EXIT" || operand == "ERR" || operand == "DEBUG")) {
-                        std::cout << (operand == "EXIT" ? 0 : operand == "ERR" ? 128 : 130) << '\n';
-                        continue;
-                    } else if (!dash && !operand.empty() &&
+                    } else if (!operand.empty() &&
                                (!zsh || operand.compare(0, 3, "SIG") == 0 ||
                                 string_utils::to_lower_copy(operand).rfind("sig", 0) != 0) &&
                                (number = job_control_helpers::parse_signal(operand)) > 0) {
@@ -1156,7 +1149,7 @@ int kill_command(const std::vector<std::string>& args) {
                                  "kill",
                                  "invalid signal specification: " + operand,
                                  {}});
-                    status = zsh ? status + 1 : dash ? 2 : 1;
+                    status = zsh ? status + 1 : 1;
                 }
                 return status;
             }
@@ -1177,7 +1170,7 @@ int kill_command(const std::vector<std::string>& args) {
                     start_index = 2;
                 }
 
-                if (args[1] == "-n" && !dash &&
+                if (args[1] == "-n" &&
                     !std::all_of(signal_str.begin(), signal_str.end(),
                                  [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
                     print_error({ErrorType::INVALID_ARGUMENT,
@@ -1187,15 +1180,10 @@ int kill_command(const std::vector<std::string>& args) {
                     return 1;
                 }
 
-                const bool sig_prefix =
-                    string_utils::to_lower_copy(signal_str).rfind("sig", 0) == 0;
-                if ((dash && (args[1] == "-n" || sig_prefix)) ||
-                    ((dash || ksh || zsh) && signal_str.empty())) {
+                if (zsh && signal_str.empty()) {
                     signal = -1;
                 } else {
-                    if ((ksh && sig_prefix && signal_str.size() > 3 &&
-                         signal_str.find_first_not_of("0123456789", 3) == std::string::npos) ||
-                        (zsh && signal_str == "SIG0")) {
+                    if (zsh && signal_str == "SIG0") {
                         signal_str.erase(0, 3);
                     }
                     signal = job_control_helpers::parse_signal(signal_str);
@@ -1205,7 +1193,7 @@ int kill_command(const std::vector<std::string>& args) {
                                  "kill",
                                  "invalid signal: " + signal_str,
                                  {"Use -l to list valid signals"}});
-                    return dash ? 2 : 1;
+                    return 1;
                 }
                 // "--" may also follow the signal, as in kill -s TERM -- PID.
                 if (start_index < args.size() && args[start_index] == "--") {
@@ -1252,11 +1240,6 @@ int kill_command(const std::vector<std::string>& args) {
         };
 
         auto handle_job_target = [&](const std::string& original) -> bool {
-            if (dash && !shell->is_job_control_enabled()) {
-                print_error({ErrorType::RUNTIME_ERROR, "kill", "no job control", {}});
-                had_error = true;
-                return false;
-            }
             std::vector<std::string> lookup_args = {"kill", original};
             auto resolved =
                 job_control_helpers::resolve_control_job_target(lookup_args, job_manager);

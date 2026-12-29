@@ -55,7 +55,6 @@ struct GrammarRules {
     // POSIX reads "a &> b" as "a &" and "> b". A syntax check reports the operator.
     bool ampersand_ends_command = false;
     bool process_substitution = false;                // <( list ) and >( list )
-    bool case_fallthrough = false;                    // ;& (POSIX.1-2024)
     bool case_continue_matching = false;              // ;;& (;& is in POSIX.1-2024)
     bool arithmetic_subshell_with_separator = false;  // $(( list; )) runs a subshell
     bool background_separator = false;  // an optional semicolon after a background operator
@@ -83,7 +82,7 @@ struct GrammarRules {
     bool reject_special_builtin_function = true;
     // POSIX mode accepts local NAME and local NAME=VALUE, but no option of local.
     bool reject_local_options = true;
-    // In $'...', \c takes the next character, even a quote: $'\c'' is one string (dash).
+    // In $'...', \c takes the next character, even a quote: $'\c'' is one string.
     bool control_escape_takes_quote = true;
 };
 
@@ -117,7 +116,8 @@ inline size_t zsh_split_prefix(std::string_view expr) {
 bool is_zsh_glob_qualifier(std::string_view suffix);
 size_t zsh_number_pattern_size(std::string_view text);
 inline bool may_have_zsh_pattern(std::string_view text) {
-    return config::is_zsh_mode() && text.find_first_of("<#^~") != std::string_view::npos;
+    return config::dialect_policy().zsh_globbing &&
+           text.find_first_of("<#^~") != std::string_view::npos;
 }
 bool has_zsh_ksh_glob_operator(std::string_view text);
 bool has_zsh_unclosed_glob_bracket(std::string_view text);

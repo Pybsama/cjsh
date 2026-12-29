@@ -36,15 +36,16 @@
 
 namespace syntax {
 
-// The definition of a function in the layout of Bash. The spans of BODY index SOURCE.
-std::string print_function(const std::string& name, const Command& body, std::string_view source);
+// The definition of a function in the selected dialect. The spans of BODY index SOURCE.
+std::string print_function(const std::string& name, const Command& body, std::string_view source,
+                           bool traced = false);
 
 std::string print_list(const List& list, std::string_view source);
 
 // A command as BASH_COMMAND gives it.
 std::string print_command(const Command& command, std::string_view source);
 
-// A command on one line, without the text of its here-documents, as dash and yash list a job.
+// A command on one line, without the text of its here-documents, as yash lists a job.
 std::string print_command_line(const Command& command, std::string_view source);
 
 // The text before the body of a for, select, or case command.

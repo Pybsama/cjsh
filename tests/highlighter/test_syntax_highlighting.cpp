@@ -1998,11 +1998,64 @@ static bool test_input_analysis_keeps_one_large_copy() {
     return true;
 }
 
+static bool test_deep_inline_keyword_highlighting_is_iterative() {
+    const char* test_name = "deep_inline_keyword_highlighting_is_iterative";
+    constexpr size_t kRepeat = 4000;
+    std::string input;
+    input.reserve(kRepeat * 3 + 16);
+    for (size_t i = 0; i < kRepeat; ++i) {
+        input += "if ";
+    }
+    const size_t echo_pos = input.size();
+    input += "echo ok";
+
+    HighlightedInput highlighted(input, test_name);
+    if (!highlighted) {
+        return false;
+    }
+    if (!expect_style_range(highlighted.attrs(), highlighted.bbcode(), 0, 2, "cjsh-keyword",
+                            test_name, "first inline keyword should use cjsh-keyword")) {
+        return false;
+    }
+    if (!expect_style_range(highlighted.attrs(), highlighted.bbcode(), (kRepeat / 2) * 3, 2,
+                            "cjsh-keyword", test_name,
+                            "middle inline keyword should use cjsh-keyword")) {
+        return false;
+    }
+    if (!expect_style_range(highlighted.attrs(), highlighted.bbcode(), (kRepeat - 1) * 3, 2,
+                            "cjsh-keyword", test_name,
+                            "last inline keyword should use cjsh-keyword")) {
+        return false;
+    }
+    return expect_style_range(highlighted.attrs(), highlighted.bbcode(), echo_pos, 4,
+                              "cjsh-builtin", test_name,
+                              "final command after deep inline keywords should use cjsh-builtin");
+}
+
+static bool test_inline_keyword_before_sudo_highlighting() {
+    const char* test_name = "inline_keyword_before_sudo_highlighting";
+    const std::string input = "if sudo echo ok";
+    HighlightedInput highlighted(input, test_name);
+    if (!highlighted) {
+        return false;
+    }
+    if (!expect_style_range(highlighted.attrs(), highlighted.bbcode(), 0, 2, "cjsh-keyword",
+                            test_name, "leading if should use cjsh-keyword")) {
+        return false;
+    }
+    return expect_style_range(highlighted.attrs(), highlighted.bbcode(), input.find("echo"), 4,
+                              "cjsh-builtin", test_name,
+                              "command after prefixed sudo should keep cjsh-builtin");
+}
+
 static const test_case_t kTests[] = {
     {"many_file_arguments_between_redraws", test_many_file_arguments_between_redraws},
     {"lexer_quotes_and_substitutions", test_lexer_quotes_and_substitutions},
     {"many_variable_arguments", test_many_variable_arguments},
     {"input_analysis_keeps_one_large_copy", test_input_analysis_keeps_one_large_copy},
+    {"deep_inline_keyword_highlighting_is_iterative",
+     test_deep_inline_keyword_highlighting_is_iterative},
+    {"inline_keyword_before_sudo_highlighting", test_inline_keyword_before_sudo_highlighting},
     {"command_membership_changes_between_redraws", test_command_membership_changes_between_redraws},
     {"variable_assignment_highlighting", test_variable_assignment_highlighting},
     {"token_classifier_numbers_and_fd_redirections",

@@ -60,7 +60,7 @@ void append_utf8(std::string& out, std::uint32_t code_point) {
     }
 }
 
-std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote, bool dash_compat) {
+std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote) {
     std::string value;
     for (size_t i = 0; i < text.size(); ++i) {
         char c = text[i];
@@ -108,8 +108,6 @@ std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote, bool
                     }
                     if (c == '?') {
                         c = '\x7f';
-                    } else if (dash_compat && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z')) {
-                        c = static_cast<char>(static_cast<unsigned char>(c) + 0x40U);
                     } else {
                         c = static_cast<char>(static_cast<unsigned char>(c) & 0x1fU);
                     }
@@ -126,7 +124,7 @@ std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote, bool
                         ++digits;
                     }
                     if (digits == 0) {
-                        value += dash_compat ? '\0' : '\\';
+                        value += '\\';
                         break;
                     }
                     append_utf8(value, static_cast<std::uint32_t>(code_point));
@@ -542,35 +540,40 @@ bool parser_find_matching_parameter_expansion_end(std::string_view text, size_t 
     if (opening >= text.size() || text[opening] != '{') {
         return false;
     }
-    int depth = 1;
-    char quote = '\0';
+    struct Frame {
+        int depth = 1;
+        char quote = '\0';
+    };
+    std::vector<Frame> frames;
+    frames.push_back({});
     for (size_t i = opening + 1; i < text.size(); ++i) {
+        Frame& frame = frames.back();
         const char ch = text[i];
-        if (ch == '\\' && quote != '\'') {
+        if (ch == '\\' && frame.quote != '\'') {
             ++i;
             continue;
         }
-        if (quote != '\'' && ch == '$' && i + 1 < text.size() && text[i + 1] == '{') {
-            size_t nested;
-            if (!parser_find_matching_parameter_expansion_end(text, i + 1, nested)) {
-                return false;
-            }
-            i = nested;
+        if (frame.quote != '\'' && ch == '$' && i + 1 < text.size() && text[i + 1] == '{') {
+            frames.push_back({});
+            ++i;
             continue;
         }
-        if ((ch == '\'' || ch == '"') && (quote == '\0' || quote == ch)) {
-            quote = quote == '\0' ? ch : '\0';
+        if ((ch == '\'' || ch == '"') && (frame.quote == '\0' || frame.quote == ch)) {
+            frame.quote = frame.quote == '\0' ? ch : '\0';
             continue;
         }
-        if (quote != '\0') {
+        if (frame.quote != '\0') {
             continue;
         }
         if (ch == '{') {
-            ++depth;
+            ++frame.depth;
         }
-        if (ch == '}' && --depth == 0) {
-            end_out = i;
-            return true;
+        if (ch == '}' && --frame.depth == 0) {
+            frames.pop_back();
+            if (frames.empty()) {
+                end_out = i;
+                return true;
+            }
         }
     }
     return false;
@@ -712,7 +715,7 @@ bool parse_env_assignment(const std::string& arg, std::string& name, std::string
     }
 
     parsed_name = trim_whitespace(parsed_name);
-    if (!is_valid_identifier(parsed_name)) {
+    if (!is_valid_identifier(parsed_name) && !(config::is_zsh_mode() && parsed_name == "0")) {
         return false;
     }
 
@@ -822,6 +825,55 @@ bool is_assignment_lhs(const std::string& lhs) {
 }
 
 }  // namespace
+
+bool declaration_utility(std::string_view name) {
+    return name == "export" || name == "local" || name == "declare" || name == "typeset" ||
+           name == "readonly" || (config::is_zsh_mode() && (name == "integer" || name == "float"));
+}
+
+size_t declaration_operand_prefix(std::string_view text) {
+    size_t i = 0;
+    while (i < text.size() &&
+           (std::isalnum(static_cast<unsigned char>(text[i])) != 0 || text[i] == '_')) {
+        ++i;
+    }
+    if (i == 0 || std::isdigit(static_cast<unsigned char>(text[0])) != 0) {
+        return 0;
+    }
+    if (i < text.size() && text[i] == '[') {
+        int depth = 0;
+        char quote = '\0';
+        for (; i < text.size(); ++i) {
+            const char ch = text[i];
+            if (ch == '\\' && quote != '\'' && i + 1 < text.size()) {
+                ++i;
+                continue;
+            }
+            if (quote != '\0') {
+                if (ch == quote) {
+                    quote = '\0';
+                }
+                continue;
+            }
+            if (ch == '\'' || ch == '"') {
+                quote = ch;
+                continue;
+            }
+            if (ch == '[') {
+                ++depth;
+            } else if (ch == ']' && --depth == 0) {
+                break;
+            }
+        }
+        if (i++ == text.size()) {
+            return 0;
+        }
+    }
+    if (i < text.size() && text[i] == '+') {
+        ++i;
+    }
+    return i < text.size() && text[i] == '=' ? i + 1 : 0;
+}
 
 bool looks_like_assignment(const std::string& value) {
     std::string name;

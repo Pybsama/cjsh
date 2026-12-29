@@ -65,7 +65,7 @@ else
 fi
 
 # 2. A backslash before blanks quotes a blank and is not a continuation, as in
-# bash 5.3 and dash. The next line is a new command.
+# Bash 5.3. The next line is a new command.
 OUT=$("$CJSH_PATH" -c 'printf "%s" "left" \    
 "right"' 2>/dev/null)
 if [ "$OUT" = "left " ]; then

@@ -48,6 +48,7 @@
 #include "error_out.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
+#include "job_control.h"
 #include "job_control_commands.h"
 #include "numeric_utils.h"
 #include "pipeline_status_utils.h"
@@ -55,7 +56,6 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
-#include "string_utils.h"
 #include "syntax_parser.h"
 #include "syntax_printer.h"
 
@@ -166,17 +166,19 @@ void trap_manager_enter_subshell(TrapSubshell context) {
     }
 
     const bool pipeline = context == TrapSubshell::Pipeline;
+    const bool zsh = config::is_zsh_mode();
+    const bool bash_substitution = config::is_bash_mode() && context == TrapSubshell::Substitution;
+    if (!zsh && !bash_substitution) {
+        JobManager::instance().discard_wait_statuses();
+    }
+
     // Keep the parent's listing separate from the handlers that the child can run.
-    if (config::is_zsh_mode() ||
-        (config::is_dash_mode() && context != TrapSubshell::Substitution)) {
+    if (zsh) {
         state.inherited_traps_for_display.reset();
-    } else if (config::is_ksh_mode() && pipeline) {
-        state.inherited_traps_for_display.emplace();
     } else if (!state.inherited_traps_for_display && !state.traps.empty()) {
         state.inherited_traps_for_display = state.traps;
     }
 
-    const bool zsh = config::is_zsh_mode();
     const bool keep_err_trap = zsh || (!config::is_posix_mode() && state.shell != nullptr &&
                                        state.shell->get_shell_option(ShellOption::Errtrace));
     for (auto it = state.traps.begin(); it != state.traps.end();) {
@@ -386,9 +388,9 @@ std::vector<std::pair<int, std::string>> trap_manager_list_traps() {
     for (const auto& pair : source) {
         result.push_back(pair);
     }
-    const bool ksh = config::is_ksh_mode();
+
     const bool zsh = config::is_zsh_mode();
-    const auto rank = [ksh, zsh](int condition) {
+    const auto rank = [zsh](int condition) {
         switch (condition) {
             case -3:
                 return NSIG + (zsh ? 1 : 0);
@@ -397,7 +399,7 @@ std::vector<std::pair<int, std::string>> trap_manager_list_traps() {
             case -4:
                 return NSIG + 2;
             default:
-                return ksh ? -condition : condition;
+                return condition;
         }
     };
     std::sort(result.begin(), result.end(), [&rank](const auto& left, const auto& right) {
@@ -606,13 +608,18 @@ bool trap_manager_execute_err_trap(int status) {
     const size_t active_line = ActiveLineScope::current_line();
     const size_t trap_first_line = active_line > 0 ? active_line - 1 : 0;
     state.executing_err_trap = true;
+    struct ResetErrFlag {
+        bool& flag;
+        ~ResetErrFlag() {
+            flag = false;
+        }
+    } reset_err{state.executing_err_trap};
     const auto dialect_it = state.trap_dialects.find(-2);
     const auto trap_dialect =
         dialect_it == state.trap_dialects.end() ? nullptr : dialect_it->second;
     pipeline_status_utils::set_last_status_env(status);
     execute_trap_body(*state.shell, it->second, status, trap_first_line, trap_dialect);
     pipeline_status_utils::set_last_status_env(status);
-    state.executing_err_trap = false;
     return true;
 }
 
@@ -627,12 +634,9 @@ int signal_name_to_number(const std::string& signal_name) {
             return -1;
         }
     }
-    if (config::is_dash_mode() && string_utils::starts_with_case_insensitive(signal_name, "SIG")) {
-        return -1;
-    }
+
     const int signal = SignalHandler::parse_trap_signal_token(signal_name);
-    if ((signal < 0 && config::is_posix_mode()) ||
-        (signal == -4 && (config::is_ksh_mode() || config::is_zsh_mode()))) {
+    if ((signal < 0 && config::is_posix_mode()) || (signal == -4 && config::is_zsh_mode())) {
         return -1;
     }
     return signal;
@@ -671,8 +675,7 @@ void print_trap_list(const std::vector<std::pair<int, std::string>>& traps) {
                 quoted = cjsh_env::quote_reusable_value(action);
             }
         } else {
-            quoted = config::is_ksh_mode() ? cjsh_env::quote_ksh_value(action)
-                                           : cjsh_env::quote_shell_value(action);
+            quoted = cjsh_env::quote_shell_value(action);
         }
         std::cout << "trap -- " << quoted << " " << signal_number_to_name(signal) << '\n';
     }
@@ -687,14 +690,10 @@ int trap_command(const std::vector<std::string>& args) {
     if (builtin_handle_help(args, help_lines)) {
         return 0;
     }
-    const bool ksh = config::is_ksh_mode();
+
     const bool zsh = config::is_zsh_mode();
-    const bool dash = config::is_dash_mode();
-    const auto usage_error = [ksh](int status) {
-        return ksh && special_builtin_error_is_fatal() ? cjsh_env::script_error_exit(status)
-                                                       : posix_special_builtin_error(status);
-    };
-    if (args.size() > 1 && args[1] == "-l" && !dash && !ksh && !zsh) {
+
+    if (args.size() > 1 && args[1] == "-l" && !zsh) {
         if (args.size() != 2) {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, "trap", "-l accepts no operands", help_lines});
@@ -705,7 +704,7 @@ int trap_command(const std::vector<std::string>& args) {
     }
 
     size_t operand = 1;
-    const bool print = !dash && !zsh && operand < args.size() && args[operand] == "-p";
+    const bool print = !zsh && operand < args.size() && args[operand] == "-p";
     if (print) {
         ++operand;
     }
@@ -715,12 +714,12 @@ int trap_command(const std::vector<std::string>& args) {
                args[operand][0] == '-') {
         print_error(
             {ErrorType::INVALID_ARGUMENT, "trap", "invalid option: " + args[operand], help_lines});
-        return usage_error(2);
+        return posix_special_builtin_error(2);
     }
 
-    const auto bad_signal = [dash](const std::string& name) {
+    const auto bad_signal = [](const std::string& name) {
         const bool bad_trap =
-            dash || (config::is_posix_mode() && SignalHandler::parse_trap_signal_token(name) < -1);
+            (config::is_posix_mode() && SignalHandler::parse_trap_signal_token(name) < -1);
         print_error({ErrorType::INVALID_ARGUMENT,
                      "trap",
                      name + (bad_trap ? ": bad trap" : ": invalid signal specification"),
@@ -738,12 +737,8 @@ int trap_command(const std::vector<std::string>& args) {
                 std::find_if(active.begin(), active.end(),
                              [condition](const auto& trap) { return trap.first == condition; });
             if (it != active.end()) {
-                if (ksh) {
-                    std::cout << it->second << '\n';
-                } else {
-                    print_trap_list({*it});
-                }
-            } else if (!config::is_bash_mode() && !ksh) {
+                print_trap_list({*it});
+            } else if (!config::is_bash_mode()) {
                 std::cout << "trap -- - " << signal_number_to_name(condition) << '\n';
             }
         };
@@ -781,9 +776,7 @@ int trap_command(const std::vector<std::string>& args) {
                                       [](unsigned char c) { return std::isdigit(c) != 0; });
     const bool valid_signal = signal_name_to_number(first) != -1;
     const bool reset =
-        zsh    ? valid_signal
-        : dash ? single || (numeric && valid_signal)
-               : numeric || (!ksh && !config::is_posix_mode() && single && valid_signal);
+        zsh ? valid_signal : numeric || (!config::is_posix_mode() && single && valid_signal);
     const std::string command = reset ? "-" : args[operand++];
     if (zsh && command != "-") {
         try {
@@ -798,7 +791,7 @@ int trap_command(const std::vector<std::string>& args) {
             return 0;
         }
         print_error({ErrorType::INVALID_ARGUMENT, "trap", "missing signal operand", help_lines});
-        return ksh ? usage_error(1) : 2;
+        return 2;
     }
 
     for (; operand < args.size(); ++operand) {

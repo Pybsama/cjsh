@@ -348,7 +348,7 @@ class ShellLifecycleTests(unittest.TestCase):
                 self.assertIn("HUP:ignored:0", path.read_text())
 
     def test_traps_during_foreground_wait(self) -> None:
-        """A trap action runs after the foreground command ends, as in Bash and dash."""
+        """A trap action runs after the foreground command ends."""
         for signum in (signal.SIGHUP, signal.SIGTERM):
             for redirected in (False, True):
                 for exiting in (False, True):
@@ -412,7 +412,7 @@ class ShellLifecycleTests(unittest.TestCase):
                         process.communicate()
 
     def test_nonblocking_standard_input(self) -> None:
-        """The shell waits for data on a descriptor that has O_NONBLOCK, as dash and ksh do."""
+        """The shell waits for data on a descriptor that has O_NONBLOCK."""
         cases = {
             "commands": ([], "one\ntwo\n", ("", "--posix", "--dialect bash")),
             "read": (["-c", 'read a; read b; echo "$a"; echo "$b"'], "one\ntwo\n",

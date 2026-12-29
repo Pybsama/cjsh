@@ -227,7 +227,7 @@ class SignalHandler {
 
 // A script defers an untrapped SIGINT until the foreground child exits.
 // Native and Bash modes continue if the child survived the interrupt.
-// In POSIX, dash, ksh93 and Zsh modes the interrupt always ends the script.
+// In POSIX and Zsh modes the interrupt always ends the script.
 class ForegroundWait {
    public:
     ForegroundWait();

@@ -189,14 +189,14 @@ class CTestSummaryTests(unittest.TestCase):
         self.assertIn("Suites without complete individual results: 2", output)
 
     def test_platform_report_counts_failures_without_a_pass_list(self):
-        self.add_suite("conformance.oils.posix",
+        self.add_suite("conformance.oils.bash",
                        "OILS_MATCHES default=1 reference=2 exception=1\n"
-                       "OILS_REFERENCE dash:BUG=1 dash:N-I=1\n"
+                       "OILS_REFERENCE bash:BUG=1 bash:N-I=1\n"
                        "CJSH_TEST_COUNTS passed=4 failed=2 skipped=1")
         output = self.run_ctest()
-        self.assertIn("Suite conformance.oils.posix (CTest passed): passed=4 failed=2 skipped=1", output)
+        self.assertIn("Suite conformance.oils.bash (CTest passed): passed=4 failed=2 skipped=1", output)
         self.assertIn("OILS_MATCHES default=1 reference=2 exception=1", output)
-        self.assertIn("OILS_REFERENCE dash:BUG=1 dash:N-I=1", output)
+        self.assertIn("OILS_REFERENCE bash:BUG=1 bash:N-I=1", output)
         self.assertIn("Conformance case failures (included above): 2", output)
         self.assertNotIn("Conformance regressions:", output)
 

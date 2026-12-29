@@ -230,7 +230,7 @@ else
 fi
 
 log_test "Exit code 126 - The system cannot start a command that exists"
-# The system refuses an argument of this size. dash and Bash give 126 for that error.
+# The system refuses an argument of this size. Bash gives 126 for that error.
 codes=
 for dialect in "" "--posix" "--dialect bash"; do
     # shellcheck disable=SC2086
@@ -245,7 +245,7 @@ else
 fi
 
 log_test "Exit code 127 - The system cannot resolve the path of a command"
-# dash and zsh give 127 for a path through a file, a link loop, and a name that is too long.
+# Zsh gives 127 for a path through a file, a link loop, and a name that is too long.
 : > "$test_dir/cjsh_plain_file"
 ln -s cjsh_loop_b "$test_dir/cjsh_loop_a"
 ln -s cjsh_loop_a "$test_dir/cjsh_loop_b"

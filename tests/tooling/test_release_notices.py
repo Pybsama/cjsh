@@ -178,7 +178,7 @@ class ReleaseNoticeTests(unittest.TestCase):
         for option in long_options:
             self.assertIn(f"--{option}", normalized_man, f"docs/man/cjsh.1 omits --{option}")
         dialects = man_text.split(".SH DIALECTS\n", 1)[1].split("\n.SH ", 1)[0]
-        for dialect in ("cjsh", "posix", "bash", "dash", "ksh93", "zsh"):
+        for dialect in ("cjsh", "posix", "bash", "zsh"):
             self.assertIn(f".B {dialect}\n", dialects)
         mandoc = shutil.which("mandoc")
         if mandoc:

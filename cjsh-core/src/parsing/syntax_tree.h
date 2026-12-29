@@ -128,7 +128,7 @@ enum class CommandKind : std::uint8_t {
     ArithmeticFor,  // arithmetic, lists: body
     Select,         // name, words, lists: body
     Case,           // words: subject, items
-    Function,       // name, children: body
+    Function,       // name, children: body. Zsh words hold names or anonymous arguments.
     Arithmetic,     // (( expression ))
     Test,           // [[ words ]]
 };
@@ -144,7 +144,6 @@ struct Command {
     Span span;
     std::string name;  // loop variable or function name
     std::vector<std::string> additional_loop_names;
-    bool function_keyword = false;
     bool has_in = false;  // for and select: the words come from an in clause
     std::vector<Word> assignments;
     std::vector<Word> words;

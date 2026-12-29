@@ -351,8 +351,7 @@ annotation for the reference shell. An annotation can give the output, the statu
 | Dialect | Reference shell |
 | --- | --- |
 | `cjsh` (native) and `bash` | Bash |
-| `posix` and `dash` | dash |
-| `ksh93` | ksh |
+| `posix` | POSIX reference annotations from the pinned Oils corpus |
 | `zsh` | zsh |
 
 `EXCEPTIONS` in `conformance/oils-spec/run_spec.py` holds the cases that follow a different result.
@@ -379,27 +378,25 @@ Install `starship`, `oh-my-posh`, and `zoxide` on `PATH` to run all combinations
 CTest reports a skip for each missing prerequisite.
 
 The `shell_dialect_tests` suite checks invocation names, runtime switches, and script behavior.
-It checks recorded results from dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9 across five input methods.
-Set the reference paths to check the recordings with those shells during the same run.
+It checks recorded results from Zsh 5.9 across five input methods.
+Set the reference path to check the recordings with Zsh during the same run.
 
 ```sh
-CJSH_DASH_REFERENCE=/opt/homebrew/bin/dash \
-CJSH_KSH93_REFERENCE=/opt/homebrew/bin/ksh \
 CJSH_ZSH_REFERENCE=/bin/zsh \
 ctest --preset release -R '^shell_dialect_tests$' -j 2 --output-on-failure
 ```
 
 To compare a script dialect directly with an installed shell, run the Oils suite with `--reference`.
-Use `--report-only` for `dash`, `ksh93`, and `zsh`.
+Use `--report-only` for `zsh`.
 Give each run a separate work directory. The runner deletes its previous contents.
 
 ```sh
 work=$(mktemp -d)
 JOBS=2 python3 -I tests/conformance/run_conformance.py oils \
-  --cjsh "$PWD/build/release/cjsh" --dialect ksh93 --reference /opt/homebrew/bin/ksh \
+  --cjsh "$PWD/build/release/cjsh" --dialect zsh --reference /bin/zsh \
   --suite-dir "$CJSH_OILS_SPEC_DIR" --work "$work/oils" --report-only
 CJSH_YASH_JOBS=2 python3 -I tests/conformance/run_conformance.py yash \
-  --cjsh "$PWD/build/release/cjsh" --dialect ksh93 \
+  --cjsh "$PWD/build/release/cjsh" --dialect zsh \
   --suite-dir "$CJSH_YASH_SRC_DIR" --work "$work/yash" --report-only
 ```
 

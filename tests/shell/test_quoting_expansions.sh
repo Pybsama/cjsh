@@ -68,7 +68,7 @@ for DIALECT in "" --posix; do
   fi
 done
 
-# A backslash at the end of the input is text, as in Bash and dash. A file name can match it.
+# A backslash at the end of the input is text. A file name can match it.
 BACKSLASH_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_backslash.XXXXXX")
 printf 'echo file\\' > "$BACKSLASH_DIR/final.sh"
 printf 'echo cont\\\n' > "$BACKSLASH_DIR/continued.sh"

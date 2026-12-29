@@ -173,7 +173,7 @@ test_pwd_in_deleted_dir() {
 }
 
 # pwd -L prints the logical path that the shell keeps. A change to PWD does not affect it,
-# as in bash, dash, ksh, and zsh.
+# as in Bash and Zsh.
 test_logical_pwd_fallback() (
     tmp_dir=$(mktemp -d) || exit 1
     trap 'rm -rf "$tmp_dir"' EXIT

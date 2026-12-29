@@ -245,7 +245,7 @@ rc4=0"
     fi
 done
 
-# Aliases follow the grammar position of each word, as in bash and dash.
+# Aliases follow the grammar position of each word.
 # alias_check NAME EXPECTED SCRIPT [DIALECTS]
 alias_check() {
     for dialect in ${4:-posix bash native}; do
@@ -330,8 +330,8 @@ alias_check "an alias value starts with another alias" "long all" "alias ll='ech
 la"
 
 # The shell reads the body of a command substitution again when the body runs, so the aliases
-# of that time apply. yash in POSIX mode and ksh do the same in POSIX mode, and Bash does it in
-# its default mode. dash and Bash in POSIX mode expand the aliases of a body with its command.
+# of that time apply. yash in POSIX mode does the same. Bash does it in
+# its default mode. Bash in POSIX mode expands the aliases of a body with its command.
 alias_check "a substitution in a function has the aliases of its run" "first
 second" "alias e='echo first'
 f() { e; echo \"\$(e)\"; }
@@ -382,7 +382,7 @@ selfref" "native"
 alias_check "two aliases do not apply in the substitutions of their values" "inner" "alias self_a='echo \$(self_b)' self_b='echo \$(n=\$((n + 1)); [ \"\$n\" -gt 5 ] && exit 9; self_a 2>/dev/null; echo inner)'
 self_a" "native"
 # In POSIX mode and the bash dialect the alias applies again when the substitution runs, as in
-# ksh, yash in POSIX mode, and Bash. Those shells start processes without end there. cjsh stops
+# yash in POSIX mode and Bash. Those shells start processes without end there. cjsh stops
 # at a depth limit. The counter n ends the commands when the limit does not apply.
 alias_check "an alias applies again in a substitution of its own value" "s=0 s=0 s=0 s=0 s=0" "alias selfref='echo \$(n=\$((n + 1)); [ \"\$n\" -gt 5 ] && exit 9; selfref 2>/dev/null; echo \"s=\$?\")'
 selfref" "posix bash"
@@ -391,7 +391,7 @@ selfref" "posix bash"
 alias_check "the shell limits the depth of an alias that runs itself" "1" "alias selfref='echo \$(n=\$((n + 1)); [ \"\$n\" -gt 200 ] && exit 9; selfref)'
 { selfref; } 2>&1 | grep -c 'maximum nesting depth exceeded'" "posix bash"
 
-# As in dash and Bash, unalias -a ignores its operands in POSIX mode and the bash dialect.
+# As in Bash, unalias -a ignores its operands in POSIX mode and the bash dialect.
 alias_check "unalias -a ignores its operands" "s=0" "alias e=echo
 unalias -a e other
 echo \"s=\$?\"
@@ -403,10 +403,10 @@ show"
 alias_check "an alias keeps the double quotes of its value" "<a  b>" "alias show='\"printf\" \"<%s>\" \"a  b\"'
 show"
 
-# Bash rejects a slash in an alias name. dash accepts it.
+# Bash rejects a slash in an alias name.
 alias_check "the bash dialect rejects a slash in an alias name" "s=1" "alias a/b=echo 2>/dev/null; echo \"s=\$?\"" "bash"
 alias_check "an alias name can have a slash" "s=0" "alias a/b=echo 2>/dev/null; echo \"s=\$?\"" "posix native"
-# dash and Bash expand a NAME=value operand of alias as an assignment.
+# Bash expands a NAME=value operand of alias as an assignment.
 alias_check "an alias operand keeps the blanks of an expansion" "hi" "v='echo hi'; alias a4=\$v
 a4"
 alias_check "an alias operand expands a tilde after = and after a colon" "a9='/h/x:/h'" "HOME=/h; alias a9=~/x:~; alias a9 | sed 's/^alias //'"

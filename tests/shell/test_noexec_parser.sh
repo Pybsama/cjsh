@@ -26,7 +26,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# "cjsh -n" reads scripts with the syntax tree parser. Each verdict matches dash.
+# "cjsh -n" reads scripts with the syntax tree parser.
 CJSH_PATH=${CJSH:-"$(cd "$(dirname "$0")/../../build/release" && pwd)/cjsh"}
 TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-noexec-parser.XXXXXX") || exit 1
 trap 'rm -f "$TEST_DIR/stdout" "$TEST_DIR/stderr" "$TEST_DIR/script.sh"; rmdir "$TEST_DIR"' EXIT

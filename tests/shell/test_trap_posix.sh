@@ -189,7 +189,7 @@ after" ]; then
         fail_test "return in a trap action uses the status from before the action ($label, got '$OUT')"
     fi
 
-    # The trap of another signal runs inside a trap action, as in dash, Bash, ksh, and zsh.
+    # The trap of another signal runs inside a trap action.
     # shellcheck disable=SC2086
     OUT=$("$CJSH_PATH" --no-config $dialect -c '
         trap "(exit 7); kill -USR2 \$\$; echo \"outer \$?\"" USR1
@@ -210,7 +210,7 @@ exit 4" ]; then
         fail_test "the trap of another signal runs inside a trap action ($label, got '$OUT')"
     fi
 
-    # A signal that arrives in its own action starts that action again, as in dash and Bash.
+    # A signal that arrives in its own action starts that action again.
     # shellcheck disable=SC2086
     OUT=$("$CJSH_PATH" --no-config $dialect -c '
         n=0
@@ -229,7 +229,7 @@ end" ]; then
         fail_test "a signal starts its own action again, but not WINCH ($label, got '$OUT')"
     fi
 
-    # dash and Bash crash here. cjsh stops the script with an error.
+    # cjsh stops the script with an error.
     status=0
     # shellcheck disable=SC2086
     OUT=$("$CJSH_PATH" --no-config $dialect -c '
@@ -297,7 +297,7 @@ w=7" ]; then
         fail_test "an ignored CHLD does not stop the wait for child processes ($label, got '$OUT')"
     fi
 
-    # As in dash, POSIX mode stops wait when it must wait longer. As in Bash, the other
+    # POSIX mode stops wait when it must wait longer. As in Bash, the other
     # dialects run the action and continue.
     # shellcheck disable=SC2086
     OUT=$("$CJSH_PATH" --no-config $dialect -c '
@@ -324,6 +324,19 @@ complete"
         fail_test "wait and the CHLD action ($label, got '$OUT')"
     fi
 done
+
+# cjsh stops runaway signal trap recursion in zsh mode too and still runs its EXIT trap.
+status=0
+OUT=$("$CJSH_PATH" --no-config --dialect zsh -c '
+    trap "echo exit-trap" EXIT
+    trap "kill -USR1 \$\$; echo not-reached" USR1; kill -USR1 $$; echo not-reached' 2>&1) ||
+    status=$?
+if [ "$status" -eq 1 ] && [ "$OUT" = "cjsh: runtime error: trap: maximum nesting depth exceeded
+exit-trap" ]; then
+    pass_test "cjsh trap nesting guard stops runaway USR1 recursion (--dialect zsh)"
+else
+    fail_test "cjsh trap nesting guard failed (--dialect zsh, got $status '$OUT')"
+fi
 
 while IFS='|' read -r script expected_status diagnostic; do
     status=0

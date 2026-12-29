@@ -144,7 +144,7 @@ fi
 
 # Recursion that would overflow the stack ends the command with an error instead,
 # like zsh's FUNCNEST. Adjacent ** components do not multiply the directory walk.
-for script in 'f() { f; echo in; }; f; echo after' 'e='"'"'eval "$e"'"'"'; eval "$e"; echo after' ". '$work/self-source.sh'; echo after"; do
+for script in 'f() { f; echo in; }; f; echo after' 'a() { b; }; b() { a; }; a; echo after' 'e='"'"'eval "$e"'"'"'; eval "$e"; echo after' ". '$work/self-source.sh'; echo after"; do
     printf '. "%s"\n' "$work/self-source.sh" > "$work/self-source.sh"
     # Exercise the guard when ASan moves local variables to its fake stack.
     actual=$(ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_stack_use_after_return=1" \
@@ -169,7 +169,7 @@ else
 fi
 
 # Pathname expansion supports POSIX bracket classes, a leading ] member, and ^ or !
-# negation, in both dialects, as bash and dash do.
+# negation, in both dialects.
 mkdir -p "$work/brackets" && (cd "$work/brackets" && : > a && : > b && : > 1 && : > 2 && : > ']' && : > '-')
 for dialect in "" --posix; do
     actual=$(cd "$work/brackets" && LC_ALL=C "$CJSH_PATH" --no-config $dialect -c 'echo [[:digit:]] "|" []-] "|" [!a] "|" [[:alpha:]]' 2>&1)
@@ -389,7 +389,7 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-# -c runs one complete command at a time, as bash and dash do. The commands
+# -c runs one complete command at a time. The commands
 # before a syntax error run, and the error names its line in the source.
 for dialect in "" --posix; do
     actual=$("$CJSH_PATH" --no-config $dialect -c 'echo a
@@ -472,7 +472,7 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-# An assignment is a valid pipeline stage (POSIX, bash 5.3, dash, zsh).
+# An assignment is a valid pipeline stage (POSIX, Bash 5.3, zsh).
 actual=$("$CJSH_PATH" --no-config -c 'printf hi | x=1; echo "$? [$x]"; x=$(exit 3) | cat; echo "${PIPESTATUS[*]}"' 2>&1)
 if [ "$actual" = "0 []
 3 0" ]; then
@@ -529,7 +529,7 @@ outer' 'set -v
 echo $(echo inner)
 echo outer' "command file stdin"
 
-# set -v writes each input line when the shell reads the line, as in dash and Bash.
+# set -v writes each input line when the shell reads the line.
 check "verbose input has the comments and the blank lines" '# comment
 
 echo a; echo b
@@ -627,7 +627,7 @@ ok
     esac
 done
 
-# unset removes the special meaning of LINENO, as in dash, Bash, ksh, and yash.
+# unset removes the special meaning of LINENO.
 check "unset removes the special meaning of LINENO" 'unset
 7
 7
@@ -636,7 +636,7 @@ echo $LINENO
 (set -u; unset LINENO; echo "$LINENO") 2>/dev/null || echo unbound' "command file stdin"
 
 # In POSIX mode, an alias that an earlier part of the same command defines does
-# not expand, as in dash and the legacy path.
+# not expand, as in the legacy path.
 actual=$("$CJSH_PATH" --no-config --posix -c 'alias x=echo; x hi' 2>&1)
 case $actual in
     *hi*)
@@ -685,7 +685,7 @@ true && sleep 0 &
 wait' command
 
 # Here-document bodies come from the tree. An unquoted body joins a line that ends
-# with a line continuation to the next line, as in bash and dash.
+# with a line continuation to the next line.
 check "here-documents" "ab x
 q\\
 r \$y
@@ -846,7 +846,7 @@ for mode in command file stdin; do
     fi
 done
 
-# A syntax error in a sourced file or in eval ends a POSIX shell, as in dash and
+# A syntax error in a sourced file or in eval ends a POSIX shell, as in
 # bash --posix. The command prefix removes the exit.
 printf 'echo >\n' > "$work/redirection-error.sh"
 actual=$("$CJSH_PATH" --no-config --posix -c ". '$work/redirection-error.sh'; echo source-status=\$?" 2>/dev/null)
@@ -948,7 +948,7 @@ case $actual in
         ;;
 esac
 
-# <<- keeps the tabs of a line that a line continuation joins (bash 5.3, dash).
+# <<- keeps the tabs of a line that a line continuation joins.
 printf 'cat <<-X\n\ttab \\\n\tX\n\tX\n' > "$work/striptabs.sh"
 actual=$("$CJSH_PATH" --no-config "$work/striptabs.sh" 2>&1)
 if [ "$actual" = "$(printf 'tab \tX')" ]; then
@@ -1381,7 +1381,7 @@ x=\$( $background >/dev/null 2>&1 & echo started )
 echo \"\$x\"
 : > \"\$g\""
 done
-# A foreground subshell does its redirections in its own process, as in dash, Bash, and zsh.
+# A foreground subshell does its redirections in its own process.
 # A copy of the pipe in the shell would stay open in a background command of the subshell.
 for background in '(./hold "$g"; :)' '{ ./hold "$g"; :; }' 'f'; do
     check_tree "the caller does not wait for: ( $background & ) >/dev/null 2>&1" 'started' \
@@ -1407,7 +1407,7 @@ check_tree "the EXIT trap that trap sets in a forked command writes to the redir
     'end' 'trap "echo f" EXIT >/dev/null & wait $!
 trap "echo g" EXIT >/dev/null | cat
 echo end' native
-# POSIX: the redirections of trap end with the command, as in dash and yash.
+# POSIX: the redirections of trap end with the command.
 check_tree "the redirections of trap end with the command in a forked command" 'f
 g
 h' 'trap "echo f" EXIT >/dev/null & wait $!
@@ -1922,7 +1922,7 @@ for script in 'set -u; set -o pipefail; set -e; echo $y | cat; echo no' 'set -u;
 done
 
 # C4: for words expand from their parts. An expansion error is reported, and
-# the loop gives status 1 as in bash, or status 2 as in dash in POSIX mode.
+# the loop gives status 1 as in bash, or status 2 in POSIX mode.
 check_tree "for words from word parts" "<a><b><a b><><p><q r><p><q><r>" 'x="a b"; set -- p "q r"; for i in $x "$x" "" "$@" $@; do printf "<%s>" "$i"; done; echo'
 for dialect in "" --posix; do
     actual=$("$CJSH_PATH" --no-config $dialect -c '( for i in $((1/0)); do :; done ); echo status $?' 2>&1 < /dev/null)
@@ -1968,7 +1968,7 @@ for dialect in "" --posix; do
 done
 
 # C4 review: an assignment value expands ~ at its start and after each unquoted
-# colon (POSIX, bash 5.3, dash), also on the first line of a script.
+# colon (POSIX, Bash 5.3), also on the first line of a script.
 check "tildes in assignment values" "$HOME/x|x:$HOME/y|$HOME|~/q|a~b" 'a=~/x
 b=x:~/y; c=~; d="~"/q; f=a~b
 printf "%s|%s|%s|%s|%s\n" "$a" "$b" "$c" "$d" "$f"' "command file stdin"
@@ -2039,7 +2039,7 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-# No part of a complete command that has a syntax error runs, as in bash and dash.
+# No part of a complete command that has a syntax error runs.
 for dialect in "" --posix "--dialect bash"; do
     printf 'echo first; echo second\necho third; while\necho fourth\n' > "$work/script.sh"
     actual=$("$CJSH_PATH" --no-config $dialect "$work/script.sh" 2>/dev/null)
@@ -2050,6 +2050,77 @@ second'
         PASSED=$((PASSED + 1))
     else
         printf 'FAIL: the commands before a syntax error (%s): status %s, <%s>\n' \
+            "${dialect:-native}" "$status" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
+# Long [[ ! ! ... ]] negation chains run without recursion.
+python3 -c 'print("[[ " + "! " * 60000 + "a ]] && echo even; [[ " + "! " * 60001 + "a ]] || echo odd")' > "$work/deep-bang.sh"
+actual=$(perl -e 'alarm 10; exec @ARGV' "$CJSH_PATH" --no-config "$work/deep-bang.sh" 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$actual" = "even
+odd" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: deep [[ ! ... ]] produced status %s <%s>\n' "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# declare -f prints elif chains iteratively without altering execution.
+python3 -c 'print("f() {\nif false; then :;"); print("elif false; then :;\n" * 12); print("else echo ok;\nfi\n}\ndeclare -f f | grep -c \"^ *if false\" && f")' > "$work/deep-elif.sh"
+actual=$(perl -e 'alarm 10; exec @ARGV' "$CJSH_PATH" --no-config "$work/deep-elif.sh" 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$actual" = "13
+ok" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: elif declare -f produced status %s <%s>\n' "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# FUNCNAME, BASH_LINENO, and BASH_SOURCE track recursive and mutually recursive call stacks.
+for dialect in "" "--dialect bash"; do
+    cat > "$work/callstack-rec.sh" <<'EOF'
+rec() {
+    local n=$1
+    printf 'enter:%s:%s:%s:%s:%s\n' \
+        "$n" "${#FUNCNAME[@]}" "${FUNCNAME[*]}" "${BASH_LINENO[*]}" "${#BASH_SOURCE[@]}"
+    if [ "$n" -gt 1 ]; then
+        rec $((n - 1))
+    fi
+    printf 'leave:%s:%s:%s:%s\n' \
+        "$n" "${#FUNCNAME[@]}" "${FUNCNAME[*]}" "${BASH_SOURCE[0]##*/}"
+}
+ping_fn() {
+    local n=$1
+    if [ "$n" -le 0 ]; then
+        printf 'mutual:%s:%s:%s\n' \
+            "${#FUNCNAME[@]}" "${FUNCNAME[*]}" "${BASH_LINENO[*]}"
+        return 0
+    fi
+    pong_fn $((n - 1))
+}
+pong_fn() {
+    local n=$1
+    ping_fn $((n - 1))
+}
+rec 3
+ping_fn 4
+EOF
+    actual=$("$CJSH_PATH" --no-config $dialect "$work/callstack-rec.sh" 2>&1)
+    status=$?
+    expected="enter:3:2:rec main:24 0:2
+enter:2:3:rec rec main:6 24 0:3
+enter:1:4:rec rec rec main:6 6 24 0:4
+leave:1:4:rec rec rec main:callstack-rec.sh
+leave:2:3:rec rec main:callstack-rec.sh
+leave:3:2:rec main:callstack-rec.sh
+mutual:6:ping_fn pong_fn ping_fn pong_fn ping_fn main:22 18 22 18 25 0"
+    if [ "$status" -eq 0 ] && [ "$actual" = "$expected" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: recursive call stack arrays (%s): status %s <%s>\n' \
             "${dialect:-native}" "$status" "$actual"
         FAILED=$((FAILED + 1))
     fi

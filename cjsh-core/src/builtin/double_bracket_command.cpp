@@ -40,7 +40,6 @@
 #include <regex.h>
 #include <cstddef>
 #include <string>
-#include <utility>
 #include <vector>
 
 bool evaluate_unary_condition(const std::string& op, const std::string& operand) {
@@ -51,12 +50,7 @@ bool evaluate_unary_condition(const std::string& op, const std::string& operand)
         if (config::is_zsh_mode()) {
             return zsh_option_enabled(operand, shell.get());
         }
-        if (config::is_ksh_mode()) {
-            const bool exists = !operand.empty() && operand.front() == '?';
-            bool enabled = true;
-            const auto option = parse_ksh_option(exists ? operand.substr(1) : operand, enabled);
-            return option && (exists || (shell && shell->get_shell_option(*option) == enabled));
-        }
+
         const auto option = parse_shell_option(operand);
         return option && shell && shell->get_shell_option(*option);
     }
@@ -91,7 +85,7 @@ int match_regular_expression(const std::string& text, const std::string& express
         if (config::is_bash_mode()) {
             print_error({ErrorType::INVALID_ARGUMENT, "[[", "invalid regular expression", {}});
         }
-        return config::is_zsh_mode() || config::is_ksh_mode() ? 1 : 2;
+        return config::is_zsh_mode() ? 1 : 2;
     }
     regex.compiled = true;
     std::vector<regmatch_t> matches(regex.value.re_nsub + 1);
@@ -106,9 +100,7 @@ int match_regular_expression(const std::string& text, const std::string& express
                                                  static_cast<size_t>(match.rm_eo - match.rm_so)));
         }
         auto& variables = interpreter->get_variable_manager();
-        if (config::is_ksh_mode()) {
-            interpreter->set_ksh_match(std::move(captures));
-        } else if (config::is_zsh_mode()) {
+        if (config::is_zsh_mode()) {
             (void)variables.assign_variable("MATCH", captures.front(), false);
             (void)variables.set_indexed_array_elements(
                 "match", std::vector<std::string>(captures.begin() + 1, captures.end()), true);

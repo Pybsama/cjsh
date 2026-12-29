@@ -39,8 +39,6 @@ namespace pipeline_status_utils {
 
 int last_status();
 void set_last_status_env(int status_code);
-void set_explicit_return(bool value);
-int ksh_signal_number(int status);
 
 void apply_execution_status_env(int status_code, Exec* executor);
 
@@ -49,10 +47,11 @@ class ScopedStatus {
     ScopedStatus();
     ~ScopedStatus();
     void restore() const;
+    void dismiss();
 
    private:
+    bool active = true;
     int code = last_status();
-    bool explicit_return = false;
     std::optional<std::string> scalar;
     std::vector<int> pipeline;
 };

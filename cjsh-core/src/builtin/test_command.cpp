@@ -29,8 +29,6 @@
 #include "test_command.h"
 #include "double_bracket_command.h"
 #include "error_out.h"
-#include "interpreter_error.h"
-#include "shell.h"
 #include "shell_dialect.h"
 #include "test_expression_utils.h"
 
@@ -129,7 +127,7 @@ bool evaluate_binary(TestContext& ctx);
 
 bool evaluate_unary_op(const std::string& op, const std::string& arg) {
     if (op == "-t") {
-        if (config::is_ksh_mode() || config::is_zsh_mode()) {
+        if (config::is_zsh_mode()) {
             return test_expression_utils::evaluate_unary_operator(op, arg);
         }
         const long long fd = parse_required_integer(arg);
@@ -186,18 +184,6 @@ bool evaluate_binary_op(const std::string& left, const std::string& op, const st
     if (op.size() == 3 && op[0] == '-') {
         if (op == "-eq" || op == "-ne" || op == "-lt" || op == "-le" || op == "-gt" ||
             op == "-ge") {
-            if (config::is_ksh_mode() && shell && shell->get_interpreter()) {
-                try {
-                    return test_expression_utils::evaluate_arithmetic_comparison(
-                        *shell->get_interpreter(), left, op, right);
-                } catch (const InterpreterError& error) {
-                    if (error.kind != InterpreterError::Kind::Arithmetic &&
-                        error.kind != InterpreterError::Kind::Nounset) {
-                        throw;
-                    }
-                    throw TestSyntaxError(error.what());
-                }
-            }
             const long long lhs = parse_required_integer(left);
             const long long rhs = parse_required_integer(right);
             return test_expression_utils::evaluate_numeric_comparison(lhs, op, rhs);
@@ -240,8 +226,7 @@ bool is_binary_op(const std::string& s) {
 }
 
 bool is_unary_op(const std::string& s) {
-    if ((config::is_dash_mode() && (s == "-a" || s == "-N")) ||
-        (config::is_zsh_mode() && (s == "-a" || s == "-o" || s == "-R"))) {
+    if (config::is_zsh_mode() && (s == "-a" || s == "-o" || s == "-R")) {
         return false;
     }
     if (!config::is_posix_mode() && (s == "-v" || s == "-o" || s == "-R")) {
@@ -280,9 +265,7 @@ bool evaluate_term(TestContext& ctx) {
         result = evaluate_binary(ctx);
     }
 
-    else if (is_unary_op(ctx.current()) &&
-             (ctx.remaining() > 1 ||
-              !(config::is_dash_mode() || config::is_ksh_mode() || config::is_zsh_mode()))) {
+    else if (is_unary_op(ctx.current()) && (ctx.remaining() > 1 || !config::is_zsh_mode())) {
         result = evaluate_unary(ctx);
     }
 
@@ -350,18 +333,7 @@ bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end) 
             if (is_binary_op(at(1))) {
                 return evaluate_binary_op(at(0), at(1), at(2));
             }
-            if ((config::is_dash_mode() || config::is_ksh_mode()) && at(0) == "!") {
-                return !evaluate_args(a, begin + 1, end);
-            }
-            if (config::is_dash_mode() && is_unary_op(at(0))) {
-                break;
-            }
-            if (config::is_ksh_mode() && is_unary_op(at(0))) {
-                if ((at(1) == "-a" || at(1) == "-o") && (at(2) == "-a" || at(2) == "-o")) {
-                    throw TestSyntaxError(at(2) + ": argument expected");
-                }
-                return evaluate_unary_op(at(0), at(1));
-            }
+
             if (at(1) == "-a" || at(1) == "-o") {
                 return at(1) == "-a" ? (!at(0).empty() && !at(2).empty())
                                      : (!at(0).empty() || !at(2).empty());
@@ -386,7 +358,7 @@ bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end) 
     }
     TestContext ctx(a, begin, end);
     const bool result = evaluate_expression(ctx);
-    if (ctx.has_more() && !(config::is_ksh_mode() && is_unary_op(at(0)))) {
+    if (ctx.has_more()) {
         throw TestSyntaxError(ctx.current() + ": unexpected token");
     }
     return result;
@@ -405,8 +377,7 @@ int test_command(const std::vector<std::string>& args) {
     const size_t begin = args.empty() ? 0 : 1;
     const size_t end = (!args.empty() && args[0] == "[") ? args.size() - 1 : args.size();
 
-    if (config::is_posix_mode() && !config::is_dash_mode() && end - begin == 3 &&
-        args[begin + 1] == "==") {
+    if (config::is_posix_mode() && end - begin == 3 && args[begin + 1] == "==") {
         print_error(
             {ErrorType::SYNTAX_ERROR, command_name, "'==' is disabled in POSIX mode; use '='", {}});
         return 2;

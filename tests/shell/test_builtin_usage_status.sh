@@ -61,7 +61,7 @@ check() {
 check "cjshopt lists its subcommands for an unknown name" '1 1' \
     'text=$(cjshopt nosuch 2>&1); status=$?
      case $text in *"unknown subcommand '\''nosuch'\''"*"Available subcommands: "*", keybind, "*) echo "1 $status" ;; esac'
-# Bash 5.3 and dash return 2 for an operand that is not a number.
+# Bash 5.3 returns 2 for an operand that is not a number.
 check "shift with a word operand returns 2" 'status=2' 'shift word; echo "status=$?"'
 # POSIX requires the collation order of the locale for the string order of test.
 # Outside POSIX mode, Bash uses the byte order.
@@ -107,7 +107,7 @@ for dialect in '' '--posix' '--dialect bash'; do
     check "wait for the process ID 0 returns 127 ($dialect)" 'status=127 last=3' \
         'wait 0; printf "status=$? "; (exit 3) & wait 0 $!; echo "last=$?"' $dialect
 done
-# With -f and -v, dash, ksh, and yash use the last option. Bash gives an error.
+# With -f and -v, yash uses the last option. Bash gives an error.
 check "unset uses the last of -f and -v in POSIX mode" '0 [unset] fn
 0 [1] 127' \
     'x=1; x() { echo fn; }; unset -fv x; echo "$? [${x-unset}] $(x)"; x=1; unset -v -f x; echo "$? [${x-unset}] $(x; echo $?)"' \
@@ -147,7 +147,7 @@ none=127' \
 done
 check "read with a count that is not a number returns 1" 'status=1' \
     'read -n word x </dev/null; echo "status=$?"'
-# These usage errors end a POSIX shell with status 2, as in dash.
+# These usage errors end a POSIX shell with status 2.
 check "set with an invalid option ends a POSIX subshell with status 2" 'shell=2' \
     '(set -o nosuch_option; echo continued); echo "shell=$?"' --posix
 check "exit with two operands ends a POSIX subshell with status 2" 'shell=2' \

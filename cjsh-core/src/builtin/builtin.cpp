@@ -129,28 +129,12 @@ constexpr unsigned kFlagFirstBoot = 1U << 2U;
 constexpr unsigned kFlagCjshopt = 1U << 3U;
 constexpr unsigned kFlagNoSpecialAbort = 1U << 4U;
 constexpr unsigned kFlagPosixCustomReject = 1U << 5U;
-constexpr unsigned kFlagKshZsh = 1U << 6U;
-constexpr unsigned kFlagZsh = 1U << 7U;
-constexpr unsigned kFlagNoKsh = 1U << 8U;
-constexpr unsigned kFlagNoKshZsh = 1U << 9U;
-constexpr unsigned kFlagKsh = 1U << 10U;
-constexpr unsigned kFlagDash = 1U << 11U;
+constexpr unsigned kFlagZsh = 1U << 6U;
+constexpr unsigned kFlagNoZsh = 1U << 7U;
 
 bool available_in_dialect(unsigned flags) {
-    if ((flags & kFlagDash) != 0) {
-        return config::is_dash_mode();
-    }
-    if ((flags & kFlagKsh) != 0) {
-        return config::is_ksh_mode();
-    }
-    if ((flags & kFlagNoKshZsh) != 0) {
-        return !config::is_ksh_mode() && !config::is_zsh_mode();
-    }
-    if ((flags & kFlagNoKsh) != 0) {
-        return !config::is_ksh_mode();
-    }
-    if ((flags & kFlagKshZsh) != 0) {
-        return config::is_ksh_mode() || config::is_zsh_mode();
+    if ((flags & kFlagNoZsh) != 0) {
+        return !config::is_zsh_mode();
     }
     return (flags & kFlagZsh) == 0 || config::is_zsh_mode();
 }
@@ -272,7 +256,7 @@ int invoke_help_builtin(Built_ins& self, const std::vector<std::string>& args) {
 }
 
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
-constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 85> kBuiltins = {{
     {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {":", &invoke_colon_builtin, kFlagPosixSpecial},
@@ -300,19 +284,18 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>& a) {
          return ::bind_command(a, BuiltinDispatch::owner_shell(s));
      },
-     kFlagPosixRestricted | kFlagNoKshZsh},
+     kFlagPosixRestricted | kFlagNoZsh},
     {"break", [](Built_ins&, const std::vector<std::string>& a) { return ::break_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {"builtin", &BuiltinDispatch::invoke_builtin, kFlagPosixRestricted},
     {"bye", [](Built_ins&, const std::vector<std::string>& a) { return ::exit_command(a); },
-     kFlagPosixRestricted | kFlagNoKsh},
+     kFlagPosixRestricted},
     {"caller",
      [](Built_ins& s, const std::vector<std::string>& a) {
          return ::caller_command(a, BuiltinDispatch::owner_shell(s));
      },
-     kFlagPosixRestricted | kFlagNoKshZsh},
+     kFlagPosixRestricted | kFlagNoZsh},
     {"cd", &BuiltinDispatch::invoke_cd, kFlagNone},
-    {"chdir", &BuiltinDispatch::invoke_cd, kFlagDash},
     {"cjsh-widget",
      [](Built_ins&, const std::vector<std::string>& a) { return ::widget_builtin(a); },
      kFlagPosixRestricted},
@@ -327,27 +310,27 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>& a) {
          return ::compgen_command(a, BuiltinDispatch::owner_shell(s));
      },
-     kFlagPosixRestricted | kFlagNoKshZsh},
+     kFlagPosixRestricted | kFlagNoZsh},
     {"complete",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::complete_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagPosixRestricted | kFlagNoKshZsh},
+     kFlagPosixRestricted | kFlagNoZsh},
     {"compopt",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::compopt_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagPosixRestricted | kFlagNoKshZsh},
+     kFlagPosixRestricted | kFlagNoZsh},
     {"continue",
      [](Built_ins&, const std::vector<std::string>& a) { return ::continue_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {"coproc",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::coproc_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagPosixCustomReject | kFlagNoKsh},
+     kFlagPosixCustomReject},
     {"declare",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::declare_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagPosixCustomReject | kFlagNoKsh},
-    {"dirs", &BuiltinDispatch::invoke_dirs, kFlagPosixRestricted | kFlagNoKsh},
+     kFlagPosixCustomReject},
+    {"dirs", &BuiltinDispatch::invoke_dirs, kFlagPosixRestricted},
     {"disown", [](Built_ins&, const std::vector<std::string>& a) { return ::disown_command(a); },
      kFlagPosixRestricted},
     {"echo", [](Built_ins&, const std::vector<std::string>& a) { return ::echo_command(a); },
@@ -358,7 +341,7 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
      kFlagZsh},
     {"enable",
      [](Built_ins& s, const std::vector<std::string>& a) { return ::enable_command(a, &s); },
-     kFlagPosixRestricted | kFlagNoKsh},
+     kFlagPosixRestricted},
     {"eval",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::eval_command(a, BuiltinDispatch::owner_shell(s)); },
@@ -384,7 +367,7 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
     {"float",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::declare_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagKshZsh},
+     kFlagZsh},
     {"generate-completions",
      [](Built_ins& s,
         const std::vector<std::string>&
@@ -396,9 +379,9 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
      kFlagNone},
     {"hash", [](Built_ins&, const std::vector<std::string>& a) { return ::hash_command(a); },
      kFlagNone},
-    {"help", &invoke_help_builtin, kFlagPosixRestricted | kFlagNoKshZsh},
+    {"help", &invoke_help_builtin, kFlagPosixRestricted | kFlagNoZsh},
     {"history", [](Built_ins&, const std::vector<std::string>& a) { return ::history_command(a); },
-     kFlagPosixRestricted | kFlagNoKsh},
+     kFlagPosixRestricted},
     {"hook",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::hook_command(a, BuiltinDispatch::owner_shell(s)); },
@@ -406,7 +389,7 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
     {"integer",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::declare_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagKshZsh},
+     kFlagZsh},
     {"jobname", [](Built_ins&, const std::vector<std::string>& a) { return ::jobname_command(a); },
      kFlagPosixRestricted},
     {"jobs", [](Built_ins&, const std::vector<std::string>& a) { return ::jobs_command(a); },
@@ -420,23 +403,19 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
     {"local",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::local_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagNoKsh},
+     kFlagNone},
     {"logout", [](Built_ins&, const std::vector<std::string>& a) { return ::logout_command(a); },
-     kFlagPosixRestricted | kFlagNoKsh},
+     kFlagPosixRestricted},
     {"mapfile",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::mapfile_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagPosixRestricted | kFlagNoKshZsh},
-    {"nameref",
-     [](Built_ins& s, const std::vector<std::string>&
-                          a) { return ::declare_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagKsh},
-    {"popd", &BuiltinDispatch::invoke_popd, kFlagPosixRestricted | kFlagNoKsh},
+     kFlagPosixRestricted | kFlagNoZsh},
+    {"popd", &BuiltinDispatch::invoke_popd, kFlagPosixRestricted},
     {"print", [](Built_ins&, const std::vector<std::string>& a) { return ::print_command(a); },
-     kFlagKshZsh},
+     kFlagZsh},
     {"printf", [](Built_ins&, const std::vector<std::string>& a) { return ::printf_command(a); },
      kFlagNone},
-    {"pushd", &BuiltinDispatch::invoke_pushd, kFlagPosixRestricted | kFlagNoKsh},
+    {"pushd", &BuiltinDispatch::invoke_pushd, kFlagPosixRestricted},
     {"pwd", [](Built_ins&, const std::vector<std::string>& a) { return ::pwd_command(a); },
      kFlagNone},
     {"quit", [](Built_ins&, const std::vector<std::string>& a) { return ::exit_command(a); },
@@ -448,7 +427,7 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
     {"readarray",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::mapfile_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagPosixRestricted | kFlagNoKshZsh},
+     kFlagPosixRestricted | kFlagNoZsh},
     {"readonly",
      [](Built_ins&, const std::vector<std::string>& a) { return ::readonly_command(a); },
      kFlagPosixSpecial},
@@ -471,7 +450,7 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
     {"shopt",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::shopt_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagPosixRestricted | kFlagNoKshZsh},
+     kFlagPosixRestricted | kFlagNoZsh},
     {"source", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixCustomReject},
     {"suspend", [](Built_ins&, const std::vector<std::string>& a) { return ::suspend_command(a); },
@@ -522,11 +501,11 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
     {"whence",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::type_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagKshZsh},
+     kFlagZsh},
     {"which",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::which_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagPosixRestricted | kFlagNoKsh},
+     kFlagPosixRestricted},
 }};
 
 static_assert(
@@ -609,14 +588,11 @@ bool is_posix_special_builtin(const std::string& name) {
 }
 
 bool builtin_retains_assignments(const std::vector<std::string>& args) {
-    // With a command, dash exec exports the prefix to the new process.
     if (args.empty() || config::is_bash_mode() ||
         (config::is_zsh_mode() && !shell->get_shell_option(ShellOption::PosixBuiltins))) {
         return false;
     }
-    if (config::is_dash_mode() && (args[0] == "local" || args[0] == "exec")) {
-        return args[0] == "local" || args.size() == 1;
-    }
+
     return is_posix_special_builtin(args[0]);
 }
 
@@ -730,9 +706,6 @@ std::optional<int> Built_ins::try_builtin_command(const std::vector<std::string>
     if (entry != nullptr && available_in_dialect(entry->flags)) {
         if (config::is_posix_mode()) {
             if (is_posix_hidden_builtin(entry->flags)) {
-                if (config::is_dash_mode() && (entry->flags & kFlagPosixCustomReject) != 0) {
-                    return std::nullopt;
-                }
                 if (!cjsh_filesystem::find_executable_in_path(args[0]).empty()) {
                     return std::nullopt;
                 }
@@ -756,7 +729,7 @@ std::optional<int> Built_ins::try_builtin_command(const std::vector<std::string>
         const int status = entry->handler(*this, args);
         // eval and dot return ordinary command statuses as well as their own
         // errors. Their errors are marked at the point of detection.
-        // trap reports a bad condition and continues, as dash, bash, and yash do.
+        // trap reports a bad condition and continues, as Bash and yash do.
         if (special && status > 0 && (entry->flags & kFlagNoSpecialAbort) == 0) {
             (void)cjsh_env::posix_error_exit(status);
         }

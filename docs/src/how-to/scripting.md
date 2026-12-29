@@ -29,7 +29,7 @@
 # Scripting
 
 cjsh is a shell first. Scripts use the `sh` language, and the interactive layer stays out of the
-way when stdin is not a terminal. If a script runs in `dash` or `bash` today, the same constructs
+way when stdin is not a terminal. If a script runs in `bash` today, the same constructs
 generally run in cjsh.
 
 ## Running a script
@@ -237,7 +237,7 @@ ${name//old/new}    # replace all matches
 ${name:offset:length}
 ```
 
-cjsh targets broad POSIX behavior here. The [language compatibility inventory](../reference/language-compatibility.md) records the exact edge cases and the places where native behavior differs from Bash 5.3 or dash.
+cjsh targets broad POSIX behavior here. The [language compatibility inventory](../reference/language-compatibility.md) records the exact edge cases and the places where native behavior differs from Bash 5.3.
 
 ## Job control
 
@@ -263,8 +263,7 @@ build &^!       # ...and discard its stdout/stderr after the suspend
 
 ## Errors and exit status
 
-Native mode stops a non-interactive script on the same errors as Bash 5.3. `--posix` follows dash
-rules. The common cases:
+Native mode stops a non-interactive script on the same errors as Bash 5.3. The table compares native mode with `--posix`.
 
 | Situation | Native | `--posix` |
 | --- | --- | --- |
@@ -346,8 +345,6 @@ Choose the dialect that matches the script. For example, these commands use the 
 
 ```sh
 cjsh --dialect bash -c 'f() { local -; set -u; }; f; echo "${x-unset}"'
-cjsh --dialect dash -c 'x=outer; f() { local x; echo "$x"; }; f'
-cjsh --dialect ksh93 -c 'set -A a one two; print -r -- "${a[0]}"'
 cjsh --dialect zsh -c 'a=(one two); print -r -- "$a[1]"'
 ```
 

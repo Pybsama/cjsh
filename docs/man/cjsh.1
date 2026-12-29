@@ -61,9 +61,7 @@ When invoked as
 .B cjsh
 selects POSIX.1-2024 mode.
 The invocation names
-.BR bash ,
-.BR dash ,
-.BR ksh93 ,
+.B bash
 and
 .B zsh
 select the corresponding script dialect.
@@ -142,9 +140,7 @@ for native mode or
 .BR sh )
 for POSIX mode.
 The experimental script dialects are
-.BR bash ,
-.BR dash ,
-.BR ksh93 ,
+.B bash
 and
 .BR zsh .
 The last explicit selector overrides the invocation name.
@@ -295,32 +291,6 @@ Experimental mode for Bash 5.3 scripts.
 Use
 .B local \-
 to restore shell options when a function returns.
-.TP
-.B dash
-Experimental mode for dash scripts.
-This mode uses the POSIX grammar and lets local variables inherit outer values.
-Use
-.B chdir
-as a synonym for
-.BR cd .
-The
-.B read
-command requires a variable name.
-.TP
-.B ksh93
-Experimental mode for KornShell scripts.
-This mode supports separate scopes for functions that start with
-.BR function ,
-decimal arithmetic, and indexed arrays.
-Use
-.BR integer ,
-.BR float ,
-and
-.B nameref
-to declare typed variables and references.
-For a command that a signal ends, the shell sets
-.B $?
-to 256 plus the signal number.
 .TP
 .B zsh
 Experimental mode for Zsh scripts.

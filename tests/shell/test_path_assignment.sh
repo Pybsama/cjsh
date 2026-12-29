@@ -97,7 +97,7 @@ fi
 rm -rf "$TEMP_CARGO_DIR"
 
 # A shell that starts without PATH has the default path of the system as a shell variable, as in
-# bash and dash. Commands do not inherit the value.
+# Bash. Commands do not inherit the value.
 for dialect in "" --posix "--dialect bash"; do
     OUT=$(env -u PATH "$CJSH_PATH" --no-config $dialect -c '
         case ":$PATH:" in *:/bin:* | *:/usr/bin:*) echo default ;; *) echo "none [$PATH]" ;; esac

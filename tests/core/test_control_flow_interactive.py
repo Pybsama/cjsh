@@ -151,7 +151,7 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         self.assertIn(b"alive", self.output_since(session, start))
 
     def test_errexit_ends_an_interactive_posix_or_bash_shell(self) -> None:
-        # POSIX has no exception for an interactive shell. dash and Bash end that shell too.
+        # POSIX has no exception for an interactive shell. Bash ends that shell too.
         for dialect in (("--posix",), ("--dialect", "bash")):
             with self.subTest(dialect=dialect):
                 session = self.session(*dialect)
@@ -164,7 +164,7 @@ class ControlFlowInteractiveTests(unittest.TestCase):
 
     def test_a_fatal_posix_error_stops_the_line_of_an_interactive_shell(self) -> None:
         # An assignment or expansion error ends a non-interactive POSIX shell. An interactive
-        # shell does not run the rest of the line, as dash, Bash, ksh, yash, and zsh do.
+        # shell does not run the rest of the line.
         session = self.session("--posix")
         session.run_command(b"readonly r=1")
         for command in (b"r=2", b"r=2 :", b"r=2 true", b"! r=2", b"r=2 || echo IN-LINE",
@@ -224,7 +224,7 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         session.wait_for_prompt(start, command_completed=True)
 
     def test_exit_with_a_stopped_job_asks_in_an_interactive_posix_shell(self) -> None:
-        # dash, Bash, ksh, and yash warn about stopped jobs. A running job does not stop exit.
+        # Bash and yash warn about stopped jobs. A running job does not stop exit.
         session = self.session("--posix")
         self.stop_foreground_job(session)
         start = session.run_command(b"exit 3")
@@ -241,7 +241,7 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         self.assertEqual(session.wait_for_exit(), 4)
 
     def test_interrupt_at_the_prompt_gives_status_130(self) -> None:
-        # dash, Bash, and zsh give the status of SIGINT after Ctrl-C at the prompt.
+        # Bash and Zsh give the status of SIGINT after Ctrl-C at the prompt.
         for dialect in ((), ("--posix",), ("--dialect", "bash")):
             with self.subTest(dialect=dialect):
                 session = self.session(*dialect)
@@ -251,7 +251,7 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 self.assertIn(b"status-130", self.command_output(session, b"echo status-$?"))
 
     def test_interrupt_at_the_prompt_runs_the_int_trap_action(self) -> None:
-        # dash, Bash, ksh, and zsh run the INT trap action after Ctrl-C at the prompt.
+        # Bash and Zsh run the INT trap action after Ctrl-C at the prompt.
         for dialect in ((), ("--posix",), ("--dialect", "bash")):
             with self.subTest(dialect=dialect):
                 session = self.session(*dialect)
@@ -273,7 +273,7 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 self.assertEqual(session.wait_for_exit(), 7)
 
     def test_interrupt_without_the_line_editor_gives_a_new_prompt(self) -> None:
-        # dash and Bash show a new prompt with status 130. The interrupt drops a partial
+        # Bash shows a new prompt with status 130. The interrupt drops a partial
         # line and an incomplete command.
         for dialect in DIALECTS:
             with self.subTest(dialect=dialect):
@@ -307,7 +307,7 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 self.assertEqual(terminal.exit_status(), 7)
 
     def test_a_trapped_signal_keeps_a_partial_line_without_the_line_editor(self) -> None:
-        # The action runs before the command of the line, as it does in dash and Bash.
+        # The action runs before the command of the line, as it does in Bash.
         for dialect in DIALECTS:
             for name in ("USR1", "TERM"):
                 with self.subTest(dialect=dialect, signal=name):
@@ -571,7 +571,7 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 self.assertIn(b"first-2\r\n", terminal.output)
 
     def test_end_of_input_without_the_line_editor_is_not_permanent(self) -> None:
-        # dash and Bash read the terminal again after the end-of-input key.
+        # Bash reads the terminal again after the end-of-input key.
         for dialect in DIALECTS:
             with self.subTest(dialect=dialect):
                 terminal = self.plain_terminal(*dialect)

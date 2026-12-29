@@ -234,7 +234,7 @@ expect_output "Binary minus before a negative operand" \
     'x=5; echo $((a = x - -1)) $x' \
     "6 5"
 
-# $(($x-$y)) becomes 7--3 for a negative y. bash and dash read a binary sign and a unary sign.
+# $(($x-$y)) becomes 7--3 for a negative y. Bash reads a binary sign and a unary sign.
 expect_output "Doubled signs after an operand that is not a variable" \
     'x=7; y=-3; echo $(($x-$y)) $((1--1)) $((1++1)) $((7---3)) $((7+++3)) $((7 -- 3)) $(((x)--3))' \
     "10 2 2 4 10 10 10"
@@ -320,6 +320,46 @@ expect_output "A local expression keeps the array target after its value changes
 expect_output "Arithmetic cache keeps an expression that runs 256 levels deep" \
     'ww=5; n=256; x="((n-=1) > 0 ? x : (y)) + ww"; y="((m-=1) > 0 ? q : (r)) + vw"; echo $((x))' \
     "1280"
+
+expect_output "cjsh arithmetic variable recursion limit allows 1024 levels" \
+    'n=1024; x="((n-=1) > 0 ? x : 1)"; echo $((x))' \
+    "1"
+
+TOTAL=$((TOTAL + 1))
+OUT=$("$CJSH_PATH" --no-config -c 'n=1025; x="((n-=1) > 0 ? x : 1)"; echo $((x))' 2>&1)
+RC=$?
+if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q 'expression recursion level exceeded'; then
+    pass "cjsh arithmetic variable recursion limit stops at 1025 levels"
+else
+    fail "cjsh arithmetic variable recursion limit stops at 1025 levels" "got status $RC [$OUT]"
+fi
+
+TOTAL=$((TOTAL + 1))
+OUT=$("$CJSH_PATH" --no-config -c 'a=b; b=a; echo $((a))' 2>&1)
+RC=$?
+if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q 'expression recursion level exceeded'; then
+    pass "Mutual arithmetic variable cycle reports recursion limit"
+else
+    fail "Mutual arithmetic variable cycle reports recursion limit" "got status $RC [$OUT]"
+fi
+
+TOTAL=$((TOTAL + 1))
+OUT=$("$CJSH_PATH" --no-config --dialect zsh -c 'n=5; x="((n-=1) > 0 ? x + 0.5 : 0.5)"; echo $((x))' 2>&1)
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$OUT" = "2.5" ]; then
+    pass "Zsh floating-point arithmetic evaluates recursive variable expressions"
+else
+    fail "Zsh floating-point arithmetic evaluates recursive variable expressions" "got status $RC [$OUT]"
+fi
+
+TOTAL=$((TOTAL + 1))
+OUT=$("$CJSH_PATH" --no-config --dialect zsh -c 'x="x + 0.5"; echo $((x))' 2>&1)
+RC=$?
+if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q 'expression recursion level exceeded'; then
+    pass "Zsh floating-point arithmetic stops runaway variable recursion"
+else
+    fail "Zsh floating-point arithmetic stops runaway variable recursion" "got status $RC [$OUT]"
+fi
 
 expect_exit "Invalid octal digit is an error" 'echo $((08))' 1
 expect_exit "Unknown operator is an error" 'echo $((1 @ 2))' 1

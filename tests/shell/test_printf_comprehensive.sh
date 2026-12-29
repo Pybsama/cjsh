@@ -399,7 +399,7 @@ else
     fail_test "printf option terminator or character conversion (got '$OUT')"
 fi
 
-# An empty or absent %c operand prints a null byte, as in dash, Bash, ksh, and zsh.
+# An empty or absent %c operand prints a null byte.
 check_printf 'printf %c prints a null byte for an empty or absent operand' \
     "set -o pipefail; { printf '%c' ''; printf '[%c]'; printf '[%3c][%-3c]' '' ''; } | od -An -tx1 | tr -d '[:space:]'" \
     '005b005d5b2020005d5b0020205d'

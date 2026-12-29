@@ -122,7 +122,7 @@ check "posix: a value with a blank is one file name" '0 a b' \
 check "posix: a glob is a file name" '0 two-* two-bar' \
     ': > two-bar; echo new > two-*; echo "$? $(ls | paste -sd " " -)"' --posix
 
-# Bash and dash accept a descriptor onto itself, also when it is closed.
+# Bash accepts a descriptor onto itself, also when it is closed.
 for dialect in cjsh bash posix; do
     check "$dialect: a closed descriptor onto itself is no error" 'builtin 0 external 0' \
         'exec 3>&-; : 3>&3; a=$?; ls 3>&3 >/dev/null; echo "builtin $a external $?"' \
@@ -135,7 +135,7 @@ for dialect in cjsh bash posix; do
          a=$({ ! </no/such/file true; } 2>&1 | grep -c "No such file")
          b=$({ ! </no/such/file f; } 2>&1 | grep -c "No such file")
          ! </no/such/file true 2>/dev/null; echo "$a $b $?"' --dialect $dialect
-    # Bash and dash print the error to the error stream that the earlier redirections set.
+    # Bash prints the error to the error stream that the earlier redirections set.
     check "$dialect: an earlier redirection applies to the error of a later one" '0 1 0 1' \
         'f() { :; }
          a=$({ true 2>/dev/null </no/such/file; } 2>&1 | grep -c "No such file")
